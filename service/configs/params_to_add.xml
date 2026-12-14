@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ParameterConfig xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-  <SharedParameterFilePath>C:\Users\eliseev_i\source\repos\web-service-backend\service\configs\ФОП2021.txt</SharedParameterFilePath>
+  <SharedParameterFilePath>C:\Users\loopo\repos\web-service-backend\service\configs\ФОП2021.txt</SharedParameterFilePath>
   <Parameters>
     <ControlledParameter>
       <Name>ADSK_Наименование</Name>

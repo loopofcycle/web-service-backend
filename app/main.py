@@ -7,25 +7,38 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from pytz import utc
 
 
+from fastapi.responses import FileResponse
+from pathlib import Path
+
 from app.api.main import api_router
 from app.core.config import settings
-from app.api.routes.jobs import periodic
-from app.api.schemas import AdminCommand
+from app.db.engine import create_missing_tables
+
+_ADMIN_PAGE = Path(__file__).resolve().parent / "admin" / "index.html"
 
 scheduler = AsyncIOScheduler(timezone=utc)
 
 
 @scheduler.scheduled_job(trigger='interval', max_instances=1, minutes=60)
 async def periodic_job():
-    if not settings.ADMIN_USER or not settings.ADMIN_PASSWORD:
-        logging.warning('%s: cron_job skipped: admin credentials not configured', __name__)
-        return
-    await periodic(AdminCommand(user=settings.ADMIN_USER, password=settings.ADMIN_PASSWORD))
-    logging.info('%s: cron_job: finished', __name__)
+    from app.api.routes.jobs import run_storage_scan
+
+    try:
+        data = await run_storage_scan()
+        logging.info('%s: storage sync: %s', __name__, data)
+    except Exception:
+        logging.exception('%s: storage scan failed', __name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    await create_missing_tables()
+    yield
+
+
+@asynccontextmanager
+async def lifespan_with_scheduler(app: FastAPI):
+    await create_missing_tables()
     scheduler.start()
     yield
     scheduler.shutdown()
@@ -43,7 +56,7 @@ You can:
 
 """
 app = FastAPI(
-    title='Revit family manager',
+    title='Enhanced BIM API',
     description=description,
     summary="FastAPI based backend",
     version="0.0.1",
@@ -55,9 +68,14 @@ app = FastAPI(
         "name": "Apache 2.0",
         "url": "https://www.apache.org/licenses/LICENSE-2.0.html",
     },
-    # lifespan=lifespan
+    lifespan=lifespan_with_scheduler,
 )
 app.include_router(api_router)
+
+
+@app.get("/admin", include_in_schema=False)
+async def admin_panel():
+    return FileResponse(_ADMIN_PAGE, media_type="text/html; charset=utf-8")
 
 
 _cors_origins = settings.cors_origin_list

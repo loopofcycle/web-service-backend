@@ -1,3 +1,4 @@
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot\..
-celery --app=worker.celery_tasks.celery_app worker --loglevel=INFO -P gevent -n worker_2@%h --queues=worker_2 --pool=solo -E
+$python = "C:\Users\loopo\AppData\Local\Python\pythoncore-3.14-64\python.exe"
+& $python -m celery --app=worker.celery_tasks.celery_app worker --loglevel=INFO --pool=solo --concurrency=1 -E -n worker_2@host

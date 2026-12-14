@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Enhanced BIM admin</title>
+  <style>
+    :root {
+      --ink: #0f172a;
+      --muted: #475569;
+      --line: #e2e8f0;
+      --bg: #fcfcfd;
+      --indigo: #4f46e5;
+      --danger: #b91c1c;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+    }
+
+    .wrap {
+      max-width: 96rem;
+      margin: 0 auto;
+      padding: 2rem 1.5rem 4rem;
+    }
+
+    .brand {
+      margin: 0 0 0.5rem;
+      font-size: 0.8rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--indigo);
+    }
+
+    h1 {
+      margin: 0 0 0.5rem;
+      font-size: 1.75rem;
+      letter-spacing: -0.02em;
+    }
+
+    .lead {
+      margin: 0 0 1.75rem;
+      color: var(--muted);
+      line-height: 1.55;
+    }
+
+    .token-card,
+    .action,
+    .result,
+    .monitor {
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 1rem;
+      padding: 1rem 1.1rem;
+    }
+
+    .token-card {
+      display: grid;
+      gap: 0.6rem;
+      margin-bottom: 1.25rem;
+    }
+
+    label {
+      font-size: 0.85rem;
+      font-weight: 600;
+    }
+
+    .token-row {
+      display: flex;
+      gap: 0.5rem;
+      align-items: center;
+    }
+
+    input[type="password"],
+    input[type="text"] {
+      width: 100%;
+      height: 2.6rem;
+      padding: 0 0.85rem;
+      border: 1px solid var(--line);
+      border-radius: 0.75rem;
+      font: inherit;
+    }
+
+    .token-row input {
+      flex: 1;
+      min-width: 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.85rem;
+    }
+
+    .token-hint {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.82rem;
+      font-weight: 500;
+      line-height: 1.45;
+    }
+
+    input:focus {
+      outline: none;
+      border-color: var(--indigo);
+      box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.15);
+    }
+
+    .monitor {
+      margin-bottom: 1.25rem;
+    }
+
+    .monitor-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      margin-bottom: 0.75rem;
+    }
+
+    .monitor-head h2 {
+      margin: 0;
+      font-size: 1.05rem;
+    }
+
+    .monitor-meta {
+      color: var(--muted);
+      font-size: 0.82rem;
+    }
+
+    .monitor-controls {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+
+    .live-dot {
+      display: inline-block;
+      width: 0.55rem;
+      height: 0.55rem;
+      border-radius: 999px;
+      background: #94a3b8;
+    }
+
+    .live-dot.on { background: #16a34a; }
+
+    .queue-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 0.65rem;
+      margin: 0 0 0.9rem;
+    }
+
+    .queue-stat {
+      border: 1px solid var(--line);
+      border-radius: 0.75rem;
+      background: #f8fafc;
+      padding: 0.7rem 0.85rem;
+      min-width: 0;
+    }
+
+    .queue-stat span {
+      display: block;
+      color: var(--muted);
+      font-size: 0.75rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .queue-stat strong {
+      display: block;
+      margin-top: 0.2rem;
+      font-size: 1.45rem;
+      letter-spacing: -0.03em;
+    }
+
+    .queue-stat p {
+      margin: 0.15rem 0 0;
+      color: var(--muted);
+      font-size: 0.75rem;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    @media (max-width: 1100px) {
+      .queue-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    .worker-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0.85rem;
+    }
+
+    .worker-pane {
+      border: 1px solid var(--line);
+      border-radius: 0.75rem;
+      padding: 0.75rem;
+      min-width: 0;
+      background: #f8fafc;
+    }
+
+    .worker-pane h3 {
+      margin: 0 0 0.2rem;
+      font-size: 0.92rem;
+    }
+
+    .pane-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 0.5rem;
+      margin-bottom: 0.55rem;
+    }
+
+    .pane-head .pane-meta {
+      margin: 0;
+    }
+
+    .worker-pane .pane-meta {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.75rem;
+      min-height: 2.4em;
+    }
+
+    .worker-pane .restart-worker {
+      height: 2rem;
+      padding: 0 0.7rem;
+      font-size: 0.78rem;
+      flex-shrink: 0;
+    }
+
+    .worker-pane .log-table-wrap {
+      max-height: 22rem;
+      background: #fff;
+    }
+
+    .worker-pane table.logs td:nth-child(2),
+    .worker-pane table.logs th:nth-child(2) {
+      display: none;
+    }
+
+    @media (max-width: 1100px) {
+      .worker-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .log-table-wrap {
+      overflow: auto;
+      max-height: 28rem;
+      border: 1px solid var(--line);
+      border-radius: 0.75rem;
+    }
+
+    table.logs {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.8rem;
+    }
+
+    table.logs th,
+    table.logs td {
+      text-align: left;
+      padding: 0.45rem 0.6rem;
+      border-bottom: 1px solid var(--line);
+      vertical-align: top;
+    }
+
+    table.logs th {
+      position: sticky;
+      top: 0;
+      background: #f8fafc;
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+
+    table.logs td.message { word-break: break-word; }
+    table.logs td.time { white-space: nowrap; color: var(--muted); }
+    .level-error { color: var(--danger); font-weight: 700; }
+    .level-warning { color: #b45309; font-weight: 700; }
+    .level-info { color: #1d4ed8; }
+
+    .empty-logs {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    .actions {
+      display: grid;
+      gap: 0.85rem;
+    }
+
+    .action {
+      display: grid;
+      gap: 0.55rem;
+    }
+
+    .action h2 {
+      margin: 0;
+      font-size: 1rem;
+    }
+
+    .action p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+
+    button {
+      justify-self: start;
+      height: 2.4rem;
+      padding: 0 0.95rem;
+      border: 0;
+      border-radius: 0.75rem;
+      background: var(--ink);
+      color: #fff;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button:hover:not(:disabled) { background: var(--indigo); }
+    button:disabled { opacity: 0.6; cursor: wait; }
+    button.danger { background: var(--danger); }
+    button.danger:hover:not(:disabled) { background: #7f1d1d; }
+    button.ghost {
+      background: #e2e8f0;
+      color: var(--ink);
+    }
+    button.ghost:hover:not(:disabled) { background: #c7d2fe; }
+
+    .check {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    .result {
+      margin-top: 1.25rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.82rem;
+      min-height: 4rem;
+    }
+
+    .ok { color: #166534; }
+    .err { color: var(--danger); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <p class="brand">Enhanced BIM</p>
+    <h1>Admin panel</h1>
+    <p class="lead">
+      Runs service endpoints with <code>X-API-Key</code>.
+      Use the same token as <code>API_SERVICE_TOKEN</code>.
+    </p>
+
+    <div class="token-card">
+      <label for="token">API service token for this session</label>
+      <p class="token-hint">
+        The server never fills this box. Docker reload will not add a token.
+        Paste it once, or open this page from the site header after an admin login
+        on the same address (for example <code>http://localhost/admin</code>, not port 5000).
+      </p>
+      <div class="token-row">
+        <input id="token" type="text" autocomplete="off" spellcheck="false" placeholder="API_SERVICE_TOKEN" />
+        <button id="toggleToken" class="ghost" type="button">Hide</button>
+        <button id="copyToken" class="ghost" type="button">Copy</button>
+      </div>
+    </div>
+
+    <section class="monitor">
+      <div class="monitor-head">
+        <div>
+          <h2>Worker activity</h2>
+          <p id="monitorMeta" class="monitor-meta">Waiting for token…</p>
+        </div>
+        <div class="monitor-controls">
+          <span id="liveDot" class="live-dot"></span>
+          <label class="check">
+            <input id="autoRefresh" type="checkbox" checked />
+            Auto-refresh
+          </label>
+          <button id="refreshLogs" class="ghost" type="button">Refresh</button>
+        </div>
+      </div>
+      <div class="queue-strip" id="queueStrip">
+        <div class="queue-stat">
+          <span>Pending</span>
+          <strong id="queuePending">—</strong>
+          <p id="queuePendingHint">Redis Celery queue</p>
+        </div>
+        <div class="queue-stat">
+          <span>In progress</span>
+          <strong id="queueActive">—</strong>
+          <p>Taken by a worker, not finished</p>
+        </div>
+        <div class="queue-stat">
+          <span>Locks</span>
+          <strong id="queueLocks">—</strong>
+          <p>Active family/export locks</p>
+        </div>
+        <div class="queue-stat">
+          <span>Queues</span>
+          <strong id="queueTotal">—</strong>
+          <p id="queueBreakdown">celery</p>
+        </div>
+      </div>
+      <p id="emptyLogs" class="empty-logs">No worker logs yet.</p>
+      <div class="worker-grid" id="workerGrid">
+        <article class="worker-pane" data-worker="worker_1@host">
+          <div class="pane-head">
+            <div>
+              <h3>worker_1@host</h3>
+              <p class="pane-meta">Idle</p>
+            </div>
+            <button class="ghost restart-worker" type="button" data-path="/api/v1/jobs/workers/1/restart" data-confirm="Restart worker_1@host? A new console will open even if the previous window was closed. Its Revit session will be stopped.">Restart</button>
+          </div>
+          <div class="log-table-wrap">
+            <table class="logs">
+              <thead>
+                <tr>
+                  <th>Time (MSK)</th>
+                  <th>Worker</th>
+                  <th>Event</th>
+                  <th>Message</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </article>
+        <article class="worker-pane" data-worker="worker_2@host">
+          <div class="pane-head">
+            <div>
+              <h3>worker_2@host</h3>
+              <p class="pane-meta">Idle</p>
+            </div>
+            <button class="ghost restart-worker" type="button" data-path="/api/v1/jobs/workers/2/restart" data-confirm="Restart worker_2@host? A new console will open even if the previous window was closed. Its Revit session will be stopped.">Restart</button>
+          </div>
+          <div class="log-table-wrap">
+            <table class="logs">
+              <thead>
+                <tr>
+                  <th>Time (MSK)</th>
+                  <th>Worker</th>
+                  <th>Event</th>
+                  <th>Message</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </article>
+        <article class="worker-pane" data-worker="worker_3@host">
+          <div class="pane-head">
+            <div>
+              <h3>worker_3@host</h3>
+              <p class="pane-meta">Idle</p>
+            </div>
+            <button class="ghost restart-worker" type="button" data-path="/api/v1/jobs/workers/3/restart" data-confirm="Restart worker_3@host? A new console will open even if the previous window was closed. Its Revit session will be stopped.">Restart</button>
+          </div>
+          <div class="log-table-wrap">
+            <table class="logs">
+              <thead>
+                <tr>
+                  <th>Time (MSK)</th>
+                  <th>Worker</th>
+                  <th>Event</th>
+                  <th>Message</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <div class="actions">
+      <article class="action">
+        <h2>1. Seed families</h2>
+        <p>Scans storage and writes a row per .rfa (name, path, size). Safe to run again.</p>
+        <button data-path="/api/v1/utils/seed_db">Run seed_db</button>
+      </article>
+
+      <article class="action">
+        <h2>2. Read families in Revit 2022</h2>
+        <p>Opens pending files with revit-family-parameters-management and stores category, types, and parameter values.</p>
+        <button data-path="/api/v1/jobs/read_from_storage">Run read_from_storage</button>
+      </article>
+
+      <article class="action">
+        <h2>3. Write parameters into .rfa</h2>
+        <p>Writes stored type parameter values back into synchronized/updated families via Revit.</p>
+        <button data-path="/api/v1/jobs/write_to_storage">Run write_to_storage</button>
+      </article>
+
+      <article class="action">
+        <h2>Ensure admin user</h2>
+        <p>Creates or promotes the admin user from <code>ADMIN_USER</code>.</p>
+        <button data-path="/api/v1/utils/ensure_admin">Run ensure_admin</button>
+      </article>
+
+      <article class="action">
+        <h2>Normalize family titles</h2>
+        <p>
+          Uses family rename on disk (including jpg/txt/ifc).
+          Folds <code>Valtec</code>/<code>vm</code> to <code>VALTEC</code>/<code>VM</code>,
+          and replaces <code>_</code> and <code>-</code> with a space.
+        </p>
+        <button data-path="/api/v1/families/normalize" data-confirm="Normalize all family titles and rename files on disk?">
+          Run normalize titles
+        </button>
+      </article>
+
+      <article class="action">
+        <h2>Scan storage</h2>
+        <p>Hourly job: sync DB with disk — add new .rfa rows, mark size changes as updated, mark gone files as missing, restore files that reappear.</p>
+        <button data-path="/api/v1/jobs/periodic">Run storage scan</button>
+      </article>
+
+      <article class="action">
+        <h2>Reset database</h2>
+        <p>Drops and recreates all tables, then creates the admin user. This deletes catalog data.</p>
+        <button class="danger" data-path="/api/v1/utils/init_db" data-confirm="Drop and recreate ALL tables? This cannot be undone.">
+          Run init_db
+        </button>
+      </article>
+    </div>
+
+    <pre id="result" class="result">Ready.</pre>
+  </div>
+
+  <script>
+    const TOKEN_KEY = 'enhanced-bim-service-token'
+    const tokenInput = document.getElementById('token')
+    const toggleToken = document.getElementById('toggleToken')
+    const copyToken = document.getElementById('copyToken')
+    const resultEl = document.getElementById('result')
+    const emptyLogs = document.getElementById('emptyLogs')
+    const monitorMeta = document.getElementById('monitorMeta')
+    const liveDot = document.getElementById('liveDot')
+    const autoRefresh = document.getElementById('autoRefresh')
+    const refreshLogs = document.getElementById('refreshLogs')
+    const WORKERS = ['worker_1@host', 'worker_2@host', 'worker_3@host']
+
+    tokenInput.value = sessionStorage.getItem(TOKEN_KEY) || ''
+    tokenInput.addEventListener('input', () => {
+      sessionStorage.setItem(TOKEN_KEY, tokenInput.value)
+      loadLogs()
+    })
+
+    toggleToken.addEventListener('click', () => {
+      const hidden = tokenInput.type === 'password'
+      tokenInput.type = hidden ? 'text' : 'password'
+      toggleToken.textContent = hidden ? 'Hide' : 'Show'
+    })
+
+    copyToken.addEventListener('click', async () => {
+      const token = tokenInput.value.trim()
+      if (!token) {
+        copyToken.textContent = 'Empty'
+        setTimeout(() => { copyToken.textContent = 'Copy' }, 1200)
+        return
+      }
+      try {
+        await navigator.clipboard.writeText(token)
+        copyToken.textContent = 'Copied'
+      } catch {
+        tokenInput.select()
+        document.execCommand('copy')
+        copyToken.textContent = 'Copied'
+      }
+      setTimeout(() => { copyToken.textContent = 'Copy' }, 1200)
+    })
+
+    function authHeaders() {
+      const token = tokenInput.value.trim()
+      return {
+        'X-API-Key': token,
+        Authorization: 'Bearer ' + token,
+      }
+    }
+
+    function formatTime(value) {
+      if (!value) return ''
+      let raw = String(value).trim()
+      if (!/Z$|[+-]\d{2}:?\d{2}$/.test(raw)) {
+        raw = raw.replace(' ', 'T') + 'Z'
+      }
+      const date = new Date(raw)
+      if (Number.isNaN(date.getTime())) return raw
+      return date.toLocaleString('ru-RU', {
+        timeZone: 'Europe/Moscow',
+        hour12: false,
+      })
+    }
+
+    async function loadLogs() {
+      const token = tokenInput.value.trim()
+      if (!token) {
+        liveDot.classList.remove('on')
+        monitorMeta.textContent = 'Enter API_SERVICE_TOKEN to monitor the workers.'
+        return
+      }
+
+      try {
+        const [results, queue] = await Promise.all([
+          Promise.all(WORKERS.map((name) => (
+            fetch('/api/v1/worker-logs?limit=80&worker_name=' + encodeURIComponent(name), {
+              headers: authHeaders(),
+            }).then(async (response) => {
+              if (!response.ok) {
+                throw new Error(response.status + ' ' + response.statusText)
+              }
+              return { name, rows: await response.json() }
+            })
+          ))),
+          fetch('/api/v1/jobs/queue', { headers: authHeaders() }).then(async (response) => {
+            if (!response.ok) {
+              throw new Error(response.status + ' ' + response.statusText)
+            }
+            return response.json()
+          }).catch(() => null),
+        ])
+        renderQueue(queue && queue.data ? queue.data : null)
+
+        liveDot.classList.add('on')
+        const total = results.reduce((sum, item) => sum + item.rows.length, 0)
+        const latest = results
+          .flatMap((item) => item.rows)
+          .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0]
+        monitorMeta.textContent = total
+          ? '3 workers · ' + total + ' recent lines. Last: ' + (latest.event || latest.level) + ' at ' + formatTime(latest.created_at)
+          : 'Workers have not sent any logs yet.'
+        emptyLogs.hidden = total > 0
+
+        results.forEach(({ name, rows }) => {
+          const pane = document.querySelector('.worker-pane[data-worker="' + name + '"]')
+          if (!pane) return
+          const meta = pane.querySelector('.pane-meta')
+          const body = pane.querySelector('tbody')
+          const newest = rows[0]
+          if (!newest) {
+            meta.textContent = 'Idle — no logs yet'
+            body.innerHTML = ''
+            return
+          }
+          const running = newest.event === 'revit_start' || newest.event === 'revit_output' || newest.event === 'received' || newest.event === 'fetch'
+          meta.textContent = (running ? 'Running · ' : 'Last · ') +
+            (newest.event || newest.level) + ' · ' + formatTime(newest.created_at)
+          body.innerHTML = rows.map((row) => {
+            const level = row.level || 'info'
+            return '<tr>' +
+              '<td class="time">' + formatTime(row.created_at) + '</td>' +
+              '<td>' + escapeHtml(row.worker_name || '') + '</td>' +
+              '<td class="level-' + level + '">' + escapeHtml(row.event || level) + '</td>' +
+              '<td class="message">' + escapeHtml(row.message || '') + '</td>' +
+              '</tr>'
+          }).join('')
+        })
+      } catch (error) {
+        liveDot.classList.remove('on')
+        monitorMeta.textContent = error instanceof Error ? error.message : String(error)
+      }
+    }
+
+    function renderQueue(data) {
+      const pending = document.getElementById('queuePending')
+      const active = document.getElementById('queueActive')
+      const locks = document.getElementById('queueLocks')
+      const total = document.getElementById('queueTotal')
+      const breakdown = document.getElementById('queueBreakdown')
+      const hint = document.getElementById('queuePendingHint')
+      if (!data) {
+        pending.textContent = '—'
+        active.textContent = '—'
+        locks.textContent = '—'
+        total.textContent = '—'
+        breakdown.textContent = 'Could not read Redis'
+        return
+      }
+      pending.textContent = String(data.pending ?? 0)
+      active.textContent = String(data.in_progress ?? 0)
+      locks.textContent = String(data.locks ?? 0)
+      const queues = data.queues || {}
+      const used = Object.entries(queues).filter(([, count]) => count > 0)
+      total.textContent = String(used.length)
+      hint.textContent = used.length
+        ? used.map(([name, count]) => name + ': ' + count).join(' · ')
+        : 'No waiting tasks'
+      breakdown.textContent = Object.keys(queues).join(', ') || 'celery'
+    }
+
+    function escapeHtml(value) {
+      return value
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+    }
+
+    async function runAction(path, confirmText) {
+      const token = tokenInput.value.trim()
+      if (!token) {
+        resultEl.className = 'result err'
+        resultEl.textContent = 'Enter API_SERVICE_TOKEN first.'
+        return
+      }
+
+      if (confirmText && !window.confirm(confirmText)) {
+        return
+      }
+
+      resultEl.className = 'result'
+      resultEl.textContent = 'Running ' + path + ' …'
+
+      const buttons = document.querySelectorAll('button[data-path]')
+      buttons.forEach((button) => { button.disabled = true })
+
+      try {
+        const response = await fetch(path, {
+          method: 'POST',
+          headers: authHeaders(),
+        })
+        const text = await response.text()
+        let body = text
+        try {
+          body = JSON.stringify(JSON.parse(text), null, 2)
+        } catch {
+          /* keep raw text */
+        }
+
+        resultEl.className = response.ok ? 'result ok' : 'result err'
+        resultEl.textContent = response.status + ' ' + response.statusText + '\n' + body
+        loadLogs()
+      } catch (error) {
+        resultEl.className = 'result err'
+        resultEl.textContent = error instanceof Error ? error.message : String(error)
+      } finally {
+        buttons.forEach((button) => { button.disabled = false })
+      }
+    }
+
+    document.querySelectorAll('button[data-path]').forEach((button) => {
+      button.addEventListener('click', () => {
+        runAction(button.dataset.path, button.dataset.confirm || '')
+      })
+    })
+
+    refreshLogs.addEventListener('click', loadLogs)
+    setInterval(() => {
+      if (autoRefresh.checked) {
+        loadLogs()
+      }
+    }, 3000)
+    loadLogs()
+  </script>
+</body>
+</html>

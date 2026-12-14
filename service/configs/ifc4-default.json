@@ -1,0 +1,14 @@
+{
+  "fileVersion": "IFC4",
+  "exportBaseQuantities": true,
+  "wallAndColumnSplitting": true,
+  "spaceBoundaryLevel": 1,
+  "familyMappingFile": null,
+  "exportLinkedFiles": false,
+  "exportInternalRevitPropertySets": true,
+  "exportIFCCommonPropertySets": true,
+  "export2DElements": false,
+  "includeSteelElements": true,
+  "storeIFCGUID": false,
+  "extraOptions": {}
+}

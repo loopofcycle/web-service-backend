@@ -1,0 +1,15 @@
+---
+description: Start Revit Celery workers as interactive desktop tasks so Autodesk licensing works
+alwaysApply: true
+---
+
+# Interactive desktop workers
+
+Autodesk CLM rejects Revit started from Cursor's agent shell (`Adlsdk Error vendor:AGENT`). Manual Revit and workers started as **interactive desktop tasks** check out a network license.
+
+- Never start `scripts/run_worker_*.ps1` via Cursor `Start-Process` or a non-interactive shell.
+- Start workers with `scripts/start_interactive_workers.ps1` (scheduled task `/IT`) or a PowerShell the user opened from the Start menu / Explorer.
+- Stop with `scripts/stop_interactive_workers.ps1`.
+- Names: `worker_1@host`, `worker_2@host`, `worker_3@host`. Stagger starts so licensing is not hit by three Revits at once.
+- Keep Revit spawn visible (no `CREATE_NO_WINDOW`, no `start_new_session`).
+- Admin Restart writes `scripts/.control/restart_N`. Double-click `scripts/start_worker_control.cmd` from Explorer (keep that window open). Restart then `Start-Process`es a new worker console, including when the previous window was closed.

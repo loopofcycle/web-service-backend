@@ -2,20 +2,42 @@ import os
 import uuid
 from typing import Optional, List, Dict
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from starlette.responses import FileResponse
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.security import resolve_under_storage, require_service_auth
+from app.core.security import resolve_under_storage, require_service_auth, service_token_matches
 from app.db.engine import get_session
-from app.db.models import Category, FamilyFile, FamilyType, SpecParamSet
-from app.api.schemas import Response, FamilyFileRequest
+from app.db.models import Category, FamilyFile, FamilyType, SpecParamSet, User
+from app.api.schemas import Response, FamilyFileRequest, FamilyFileStatus, FamilyRenameRequest, FamilyWriteRequest
 from celery.app import Celery
 from celery import group
+from service.family_paths import (
+    normalize_family_title,
+    rename_existing_files,
+    rfa_relative_with_title,
+)
 
 router = APIRouter(prefix=f"{settings.API_V1_STR}/families", tags=["families"])
+
+PUBLIC_FAMILY_NAME_PREFIX = "ADSK"
+
+
+def family_requires_login(title: str | None) -> bool:
+    return not (title or "").startswith(PUBLIC_FAMILY_NAME_PREFIX)
+
+
+async def _registered_user_id(session: AsyncSession, user_id: Optional[str]) -> bool:
+    if not user_id:
+        return False
+    try:
+        parsed = uuid.UUID(str(user_id))
+    except ValueError:
+        return False
+    user_query = await session.execute(select(User.id).where(User.id == parsed))
+    return user_query.scalars().first() is not None
 
 
 @router.post("/add", summary="add family to db", description="service utils", response_model=Response)
@@ -24,13 +46,24 @@ async def add_family(
     session: AsyncSession = Depends(get_session),
     _auth: None = Depends(require_service_auth),
 ):
+    if not request_info.title:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="title is required")
+    if not request_info.path:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="path is required")
+
+    try:
+        title = normalize_family_title(request_info.title)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
     family_file = FamilyFile(
         id=uuid.uuid4(),
         version_id=uuid.uuid4(),
-        title=request_info.title,
+        title=title,
         path=request_info.path,
-        status=request_info.status,
-        size=request_info.size,
+        status=request_info.status or FamilyFileStatus.PENDING.value,
+        size=request_info.size or 0,
+        revit_version=request_info.revit_version or '2022',
     )
     session.add(family_file)
     await session.commit()
@@ -61,7 +94,8 @@ async def get_families(session: AsyncSession = Depends(get_session)):
             'path': f.path,
             'file_link': f'{base}{settings.API_V1_STR}/families/download?file_id={f.id}',
             'image_link': f'{base}{settings.API_V1_STR}/families/preview_pic?file_id={f.id}',
-            'revit_version': '2024',
+            'revit_version': f.revit_version,
+            'requires_login': family_requires_login(f.title),
         })
     return data
 
@@ -136,12 +170,27 @@ async def download_preview(file_id: str, session: AsyncSession = Depends(get_ses
 
 
 @router.get("/download", summary="download family file", description="service utils")
-async def download_family(file_id: str, session: AsyncSession = Depends(get_session)):
+async def download_family(
+    file_id: str,
+    user_id: Optional[str] = None,
+    session: AsyncSession = Depends(get_session),
+    authorization: Optional[str] = Header(default=None),
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+):
     file_query = await session.execute(select(FamilyFile).where(FamilyFile.id == file_id))
     family_file = file_query.scalars().first()
     if not family_file:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail="file not found")
+
+    if family_requires_login(family_file.title):
+        service_ok = service_token_matches(authorization, x_api_key)
+        registered = await _registered_user_id(session, user_id)
+        if not service_ok and not registered:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="registration required to download this family",
+            )
 
     file_path = resolve_under_storage(family_file.path)
     if not file_path.exists():
@@ -192,6 +241,214 @@ async def update_family(
     return Response(message='file updated', data=family_file.as_dict()).as_dict()
 
 
+_SPEC_SKIP_COLUMNS = {'id', 'type_id', 'created_at', 'updated_at'}
+
+
+def _spec_column_key(name: str) -> str | None:
+    for column in SpecParamSet.__table__.columns:
+        if column.name in _SPEC_SKIP_COLUMNS or column.key in _SPEC_SKIP_COLUMNS:
+            continue
+        if name in (column.name, column.key):
+            return column.key
+    return None
+
+
+async def _upsert_type_parameters(
+    session: AsyncSession,
+    family_file: FamilyFile,
+    type_name: str,
+    parameters: dict,
+) -> None:
+    type_query = await session.execute(
+        select(FamilyType).where(
+            FamilyType.name == type_name,
+            FamilyType.file_id == family_file.id,
+        )
+    )
+    family_type = type_query.scalars().first()
+    if not family_type:
+        family_type = FamilyType(
+            id=uuid.uuid4(),
+            name=type_name,
+            file_id=family_file.id,
+        )
+        session.add(family_type)
+        await session.flush()
+
+    await session.execute(delete(SpecParamSet).where(SpecParamSet.type_id == family_type.id))
+    spec_params_set = SpecParamSet(id=uuid.uuid4(), type_id=family_type.id)
+    for raw_name, raw_value in (parameters or {}).items():
+        key = _spec_column_key(str(raw_name))
+        if not key:
+            continue
+        column = SpecParamSet.__table__.columns[key]
+        if raw_value is None or raw_value == '':
+            setattr(spec_params_set, key, None)
+            continue
+        if str(column.type) == 'INTEGER':
+            setattr(spec_params_set, key, int(float(raw_value)))
+        else:
+            setattr(spec_params_set, key, str(raw_value))
+    session.add(spec_params_set)
+
+
+@router.post("/write", summary="save parameter values and write them into the .rfa", response_model=Response)
+async def write_family(
+    request_info: FamilyWriteRequest,
+    session: AsyncSession = Depends(get_session),
+    _auth: None = Depends(require_service_auth),
+):
+    family_id = request_info.id
+    if not family_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="id is required")
+
+    file_query = await session.execute(select(FamilyFile).where(FamilyFile.id == family_id))
+    family_file = file_query.scalars().first()
+    if not family_file:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="file not found")
+
+    if request_info.types:
+        for type_name, parameters in request_info.types.items():
+            await _upsert_type_parameters(session, family_file, type_name, parameters or {})
+        await session.commit()
+
+    queued = await process_group_of_files(
+        id_list=[str(family_file.id)],
+        mode='add,write',
+        session=session,
+    )
+    return Response(
+        message='write task transmitted to worker',
+        data={'id': str(family_file.id), 'queue': queued},
+    ).as_dict()
+
+
+async def rename_family_record(session: AsyncSession, family_file: FamilyFile, new_title: str) -> dict:
+    try:
+        new_title = normalize_family_title(new_title)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    old_title = family_file.title
+    old_relative = family_file.path.replace('\\', '/')
+    new_relative = rfa_relative_with_title(old_relative, new_title)
+    if new_relative != old_relative:
+        clash_query = await session.execute(
+            select(FamilyFile).where(
+                FamilyFile.path == new_relative,
+                FamilyFile.id != family_file.id,
+            )
+        )
+        if clash_query.scalars().first():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f'family already exists at {new_relative}',
+            )
+
+    storage_root = settings.MOUNTED_STORAGE_PATH
+    source = resolve_under_storage(old_relative, storage_root)
+    if not source.is_file():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="family file not found on disk")
+
+    try:
+        renamed = rename_existing_files(storage_root, old_relative, new_title)
+    except FileExistsError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f'target file already exists: {exc}',
+        ) from exc
+    except OSError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f'could not rename files: {exc}',
+        ) from exc
+
+    family_file.title = new_title
+    family_file.path = new_relative
+    new_abs = resolve_under_storage(new_relative, storage_root)
+    if new_abs.is_file():
+        family_file.size = new_abs.stat().st_size
+    await session.commit()
+    await session.refresh(family_file)
+    payload = family_file.as_dict()
+    payload['renamed'] = renamed
+    payload['from_title'] = old_title
+    return payload
+
+
+@router.post("/rename", summary="rename family in db and on disk, including jpg/txt/ifc sidecars", response_model=Response)
+async def rename_family(
+    request_info: FamilyRenameRequest,
+    session: AsyncSession = Depends(get_session),
+    _auth: None = Depends(require_service_auth),
+):
+    file_query = await session.execute(select(FamilyFile).where(FamilyFile.id == request_info.id))
+    family_file = file_query.scalars().first()
+    if not family_file:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="file not found")
+    payload = await rename_family_record(session, family_file, request_info.title)
+    return Response(message='family renamed', data=payload).as_dict()
+
+
+@router.post("/normalize", summary="apply title normalization to all families", response_model=Response)
+async def normalize_family_titles(
+    session: AsyncSession = Depends(get_session),
+    _auth: None = Depends(require_service_auth),
+):
+    from app.api.routes.db_utils import delete_revit_backup_families, is_family_revit_backup
+
+    backups_removed = await delete_revit_backup_families(session)
+    files_query = await session.execute(select(FamilyFile.id, FamilyFile.title).order_by(FamilyFile.title))
+    snapshots = [(row.id, row.title) for row in files_query.all()]
+    changed = []
+    skipped = 0
+    errors = []
+    for family_id, old_title in snapshots:
+        family_file = await session.get(FamilyFile, family_id)
+        if family_file is None:
+            errors.append({'id': str(family_id), 'title': old_title, 'detail': 'file not found'})
+            continue
+        if is_family_revit_backup(family_file):
+            skipped += 1
+            continue
+        try:
+            new_title = normalize_family_title(old_title)
+        except ValueError as exc:
+            errors.append({'id': str(family_id), 'title': old_title, 'detail': str(exc)})
+            continue
+        if new_title == old_title:
+            skipped += 1
+            continue
+        try:
+            payload = await rename_family_record(session, family_file, new_title)
+            changed.append({
+                'id': str(family_id),
+                'from': old_title,
+                'to': new_title,
+                'files': payload.get('renamed') or [],
+            })
+        except HTTPException as exc:
+            await session.rollback()
+            errors.append({
+                'id': str(family_id),
+                'title': old_title,
+                'detail': exc.detail,
+            })
+    return Response(
+        message=(
+            f'normalized {len(changed)} titles, skipped {skipped}, '
+            f'errors {len(errors)}, backups removed {len(backups_removed)}'
+        ),
+        data={
+            'changed': len(changed),
+            'skipped': skipped,
+            'errors': errors,
+            'items': changed,
+            'backups_removed': backups_removed,
+        },
+    ).as_dict()
+
+
 @router.post("/batch_io", summary="update files from storage", description="for auto tests", response_model=Response)
 async def process_group_of_files(
     id_list: List[str],
@@ -199,6 +456,9 @@ async def process_group_of_files(
     session: AsyncSession = Depends(get_session),
     _auth: None = Depends(require_service_auth),
 ):
+    if not id_list:
+        return Response(message='0 tasks transmited to worker', data={'result_id': None}).as_dict()
+
     for family_id in id_list:
         file_query = await session.execute(select(FamilyFile).where(FamilyFile.id == family_id))
         family_file = file_query.scalars().first()
@@ -226,6 +486,9 @@ async def create_types(
     session: AsyncSession = Depends(get_session),
     _auth: None = Depends(require_service_auth),
 ):
+    if not types:
+        return Response(message='no types to add', data={}).as_dict()
+
     for type_name, family_id in types.items():
         file_query = await session.execute(select(FamilyFile).where(FamilyFile.id == family_id))
         family_file = file_query.scalars().first()

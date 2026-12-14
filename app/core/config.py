@@ -55,6 +55,16 @@ class Settings(BaseSettings):
     SERVER_STORAGE_PATH: str = Field(
         default=r"C:\Users\loopo\YandexDisk\_revit_library"
     )
+    MOUNTED_IFC_STORAGE_PATH: str = r"/data/ifc_files"
+    SERVER_IFC_STORAGE_PATH: str = Field(
+        default=str(_APP_PATH / "ifc_storage")
+    )
+    REVIT_IFC_EXPORT_SCRIPT: str = Field(
+        default=r"C:\Users\loopo\repos\revit-ifc-export\scripts\Export-RevitIfc.ps1"
+    )
+    IFC_EXPORT_CONFIG_PATH: str = Field(
+        default=str(_APP_PATH / "service" / "configs" / "ifc4-default.json")
+    )
 
     RSN_INI_PATH: str = r"C:\ProgramData\Autodesk\Revit Server 2024\Config\RSN.ini"
     ADDINS_PATH: str = Field(

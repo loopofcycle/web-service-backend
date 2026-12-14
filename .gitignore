@@ -23,3 +23,10 @@ Thumbs.db
 # Build / packaging
 dist/
 *.egg-info/
+
+# Admin worker restart flags
+scripts/.control/
+
+# IFC export output (keep the mounted folder)
+ifc_storage/*
+!ifc_storage/.gitkeep

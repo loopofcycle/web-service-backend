@@ -8,9 +8,8 @@ import json
 import io
 import locale
 
-from service.file_utils import FileUtils
-from service.ps_utils import ProcessUtils
 from service.base import NameSpaceConfig, ProcessStatus
+from worker.log_format import format_revit_line
 
 
 class RevitRunner(NameSpaceConfig):
@@ -32,6 +31,26 @@ class RevitRunner(NameSpaceConfig):
         self.return_code = None
         self.log("initiated")
 
+    def log(self, msg):
+        NameSpaceConfig.log(self, msg)
+        text = format_revit_line(str(msg))
+        if not text:
+            return
+        try:
+            from worker.activity_log import log_activity
+
+            file_id = None
+            if isinstance(getattr(self, 'revit_config', None), dict):
+                file_id = self.revit_config.get('FileID')
+            log_activity(
+                text,
+                event='revit_output',
+                target_id=file_id,
+                task_name='process_family',
+            )
+        except Exception:
+            pass
+
     async def run_process(self) -> dict:
         # get path to file
         file_path = self.revit_config["TargetFilePath"]
@@ -51,12 +70,26 @@ class RevitRunner(NameSpaceConfig):
         with open(self.config.revit_config_path, "w", encoding="utf-8") as json_file:
             json.dump(self.revit_config, json_file, ensure_ascii=False, indent=4)
 
-        # spawn process with cmd
+        # Hidden/new-session spawn cannot talk to Autodesk CLM
+        # («Диспетчер лицензий не работает...»). Launch on the desktop.
+        revit_dir = r"C:\Program Files\Autodesk\Revit 2022"
+        revit_exe = os.path.join(revit_dir, "Revit.exe")
+        args = [
+            revit_exe,
+            "/language",
+            "RUS",
+            "/config",
+            self.config.revit_config_path,
+        ]
+        self.command = subprocess.list2cmdline(args)
+        startupinfo = subprocess.STARTUPINFO()
+        startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startupinfo.wShowWindow = 1
         self.process = subprocess.Popen(
-            self.command,
-            start_new_session=True,
+            args,
+            cwd=revit_dir,
             stdout=subprocess.PIPE,
-            creationflags=subprocess.CREATE_NO_WINDOW,
+            startupinfo=startupinfo,
         )
         self.log(f"starting cmd={self.command!r}, pid={self.process.pid}")
 
@@ -114,7 +147,7 @@ class RevitRunner(NameSpaceConfig):
                 if self.proc_status in [ProcessStatus.FINISHED, ProcessStatus.FAILED]:
                     break
 
-            self.log("witing 10 sec to finish")
+            self.log("waiting 10 sec to finish")
             await asyncio.sleep(10)
             self.return_code = self.process.poll()
             self.log(

@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 from typing import Annotated
-from sqlalchemy import Column, String, Integer, ForeignKey, Uuid
+from sqlalchemy import Column, String, Integer, ForeignKey, Text, Uuid, UniqueConstraint
 from sqlalchemy.ext.asyncio import AsyncAttrs
 from sqlalchemy.orm import backref, relationship, DeclarativeBase, mapped_column, declared_attr, Mapped
 from sqlalchemy.sql import func
@@ -77,6 +77,7 @@ class FamilyFile(Base):
     status = Column(String(128), unique=False, nullable=False)
     path = Column(String(512), unique=True, nullable=False)
     version_id = Column(Uuid, unique=False, nullable=True)
+    revit_version = Column(String(32), unique=False, nullable=False, server_default='2022', default='2022')
     size = Column(Integer, unique=False, nullable=False)
     category_id = Column(Uuid, ForeignKey('categories.id'), nullable=True)
     category = relationship('Category', backref=backref('families', lazy=True))
@@ -86,3 +87,48 @@ class FamilyType(Base):
     name = Column(String(256), unique=False, nullable=False)
     file_id = Column(Uuid, ForeignKey('family_files.id'), nullable=False)
     file = relationship('FamilyFile', backref=backref('types', lazy=True))
+
+
+class Project(Base):
+    name: Mapped[str] = mapped_column(String(256), nullable=False)
+    company: Mapped[str] = mapped_column(String(256), nullable=True)
+    address: Mapped[str] = mapped_column(String(512), nullable=True)
+    files = relationship('File', back_populates='project', cascade='all, delete-orphan', lazy='selectin')
+    users = relationship('User', secondary='user_projects', back_populates='projects', lazy='selectin')
+
+
+class File(Base):
+    title: Mapped[str] = mapped_column(String(1024), nullable=False)
+    size: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    url: Mapped[str] = mapped_column(String(1024), unique=True, nullable=True)
+    author: Mapped[str] = mapped_column(String(256), nullable=True)
+    status: Mapped[str] = mapped_column(String(128), nullable=False, default='pending', server_default='pending')
+    source_path: Mapped[str] = mapped_column(String(512), nullable=True)
+    project_id = mapped_column(Uuid, ForeignKey('projects.id', ondelete='CASCADE'), nullable=False)
+    project = relationship('Project', back_populates='files')
+
+
+class User(Base):
+    email: Mapped[str] = mapped_column(String(256), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(256), nullable=False)
+    hashed_password: Mapped[str] = mapped_column(String(256), nullable=True)
+    role: Mapped[str] = mapped_column(String(64), nullable=False, default='member', server_default='member')
+    projects = relationship('Project', secondary='user_projects', back_populates='users', lazy='selectin')
+
+
+class UserProject(Base):
+    __table_args__ = (UniqueConstraint('user_id', 'project_id'),)
+
+    user_id = mapped_column(Uuid, ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    project_id = mapped_column(Uuid, ForeignKey('projects.id', ondelete='CASCADE'), nullable=False)
+
+
+class WorkerLog(Base):
+    worker_name: Mapped[str] = mapped_column(String(256), nullable=True)
+    task_name: Mapped[str] = mapped_column(String(128), nullable=True)
+    task_id: Mapped[str] = mapped_column(String(128), nullable=True)
+    target_id: Mapped[str] = mapped_column(String(64), nullable=True)
+    level: Mapped[str] = mapped_column(String(32), nullable=False, default='info', server_default='info')
+    event: Mapped[str] = mapped_column(String(64), nullable=True)
+    message: Mapped[str] = mapped_column(String(2048), nullable=False)
+    details: Mapped[str] = mapped_column(Text, nullable=True)
