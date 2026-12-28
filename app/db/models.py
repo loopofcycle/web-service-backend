@@ -123,6 +123,12 @@ class UserProject(Base):
     project_id = mapped_column(Uuid, ForeignKey('projects.id', ondelete='CASCADE'), nullable=False)
 
 
+class UserSession(Base):
+    user_id = mapped_column(Uuid, ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(nullable=False)
+
+
 class WorkerLog(Base):
     worker_name: Mapped[str] = mapped_column(String(256), nullable=True)
     task_name: Mapped[str] = mapped_column(String(128), nullable=True)

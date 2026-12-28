@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response as CookieResponse, status
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,9 +9,19 @@ from sqlalchemy.orm import selectinload
 from app.api.schemas import Response, UserRequest
 from app.api.serializers import ADMIN_ROLE, is_admin, project_public_dict, user_public_dict
 from app.core.config import settings
-from app.core.security import hash_password, require_service_auth, verify_password
+from app.core.security import (
+    CurrentUser,
+    clear_session_cookie,
+    create_user_session,
+    extract_user_session_token,
+    hash_password,
+    require_service_auth,
+    revoke_user_session,
+    set_session_cookie,
+    verify_password,
+)
 from app.db.engine import create_missing_tables, get_session
-from app.db.models import Project, User, UserProject
+from app.db.models import Project, User, UserProject, UserSession
 
 router = APIRouter(prefix=f"{settings.API_V1_STR}/users", tags=["users"])
 
@@ -226,6 +236,7 @@ async def delete_user(
 
     user = await _get_user_or_404(session, request_info.id)
     await session.execute(delete(UserProject).where(UserProject.user_id == user.id))
+    await session.execute(delete(UserSession).where(UserSession.user_id == user.id))
     await session.delete(user)
     await session.commit()
     return Response(message='user deleted', data={'id': str(user.id)}).as_dict()
@@ -257,7 +268,12 @@ async def assign_projects(
 
 
 @router.post("/login", summary="log in a user")
-async def login(request_info: UserRequest, session: AsyncSession = Depends(get_session)):
+async def login(
+    request_info: UserRequest,
+    request: Request,
+    response: CookieResponse,
+    session: AsyncSession = Depends(get_session),
+):
     email = (request_info.email or '').strip()
     password = request_info.password or ''
     if not email or not password:
@@ -282,25 +298,37 @@ async def login(request_info: UserRequest, session: AsyncSession = Depends(get_s
         )
 
     projects = await _projects_for_user(session, user)
-    payload = {
-        'user': user_public_dict(user, [project.id for project in projects]),
-        'projects': [project_public_dict(project, project.files) for project in projects],
-    }
-    if request_info.include_api_key and is_admin(user):
-        if not settings.API_SERVICE_TOKEN:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="API_SERVICE_TOKEN is not configured on the server",
-            )
-        payload['api_key'] = settings.API_SERVICE_TOKEN
-    return payload
-
-
-@router.get("/workspace", summary="projects and files for a user")
-async def get_workspace(user_id: str, session: AsyncSession = Depends(get_session)):
-    user = await _get_user_or_404(session, user_id)
-    projects = await _projects_for_user(session, user)
+    session_token = await create_user_session(session, user)
+    set_session_cookie(response, request, session_token)
     return {
         'user': user_public_dict(user, [project.id for project in projects]),
+        'projects': [project_public_dict(project, project.files) for project in projects],
+        'session_token': session_token,
+    }
+
+
+@router.post("/logout", summary="end the current login session")
+async def logout(
+    request: Request,
+    response: CookieResponse,
+    session: AsyncSession = Depends(get_session),
+):
+    token = extract_user_session_token(
+        request.headers.get("authorization"),
+        request.cookies.get(settings.SESSION_COOKIE_NAME),
+    )
+    await revoke_user_session(session, token)
+    clear_session_cookie(response, request)
+    return {'message': 'logged out'}
+
+
+@router.get("/workspace", summary="projects and files for the current session")
+async def get_workspace(
+    current_user: CurrentUser,
+    session: AsyncSession = Depends(get_session),
+):
+    projects = await _projects_for_user(session, current_user)
+    return {
+        'user': user_public_dict(current_user, [project.id for project in projects]),
         'projects': [project_public_dict(project, project.files) for project in projects],
     }

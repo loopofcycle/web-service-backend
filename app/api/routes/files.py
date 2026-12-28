@@ -1,22 +1,31 @@
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import FileResponse
 
 from app.api.schemas import FileRequest, Response, ViewerFileStatus
-from app.api.serializers import file_public_dict
+from app.api.serializers import file_public_dict, is_admin
 from app.core.config import settings
-from app.core.security import require_service_auth, resolve_under_storage
+from app.core.security import (
+    OptionalUser,
+    require_service_auth,
+    resolve_under_storage,
+    service_token_matches,
+)
 from app.db.engine import get_session
-from app.db.models import File, Project
+from app.db.models import File, Project, UserProject
 
 router = APIRouter(prefix=f"{settings.API_V1_STR}/files", tags=["files"])
 
 
 async def _get_file_or_404(session: AsyncSession, file_id: str) -> File:
-    file_query = await session.execute(select(File).where(File.id == file_id))
+    try:
+        parsed_id = uuid.UUID(str(file_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="file not found") from exc
+    file_query = await session.execute(select(File).where(File.id == parsed_id))
     item = file_query.scalars().first()
     if not item:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="file not found")
@@ -123,9 +132,37 @@ async def delete_file(
     return Response(message='file deleted', data={'id': str(item.id)}).as_dict()
 
 
+async def _user_can_access_project(session: AsyncSession, user, project_id) -> bool:
+    if is_admin(user):
+        return True
+    link_query = await session.execute(
+        select(UserProject).where(
+            UserProject.user_id == user.id,
+            UserProject.project_id == project_id,
+        )
+    )
+    return link_query.scalars().first() is not None
+
+
 @router.get("/download", summary="download IFC file")
-async def download_file(file_id: str, session: AsyncSession = Depends(get_session)):
+async def download_file(
+    file_id: str,
+    current_user: OptionalUser,
+    session: AsyncSession = Depends(get_session),
+    authorization: str | None = Header(default=None),
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+):
+    service_ok = service_token_matches(authorization, x_api_key)
+    if not service_ok and current_user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="login session required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
     item = await _get_file_or_404(session, file_id)
+    if not service_ok and not await _user_can_access_project(session, current_user, item.project_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="file not found")
     if not item.url:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="file not found")
 
