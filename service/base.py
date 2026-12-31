@@ -37,7 +37,7 @@ class NameSpaceConfig:
 
     def setup_config_from_dict(self, config_dict):
         self.setup_logger()
-        self.config = SimpleNamespace(config_dict)
+        self.config = SimpleNamespace(**config_dict)
         self.log(f'received config from dict {config_dict}')
 
     def log(self, msg):

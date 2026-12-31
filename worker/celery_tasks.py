@@ -12,6 +12,22 @@ from app.core.config import settings
 from app.api.schemas import FamilyFileStatus, ViewerFileStatus
 
 from service.base import ProcessStatus
+from service.revit_job import (
+    ADSK_READ_PARAMS,
+    build_family_parameters_job,
+    current_unfinished_family_id,
+    family_already_synchronized,
+    family_is_missing_on_disk,
+    family_status_is_missing,
+    jobs_directory,
+    new_job_id,
+    progress_path,
+    read_json_file,
+    request_path,
+    result_path,
+    unfinished_family_ids,
+    write_family_parameters_job,
+)
 from service.revit_runner import RevitRunner
 from service.ifc_export import host_ifc_path, relative_ifc_path, run_revit_ifc_export
 
@@ -128,6 +144,74 @@ def _on_worker_shutdown(sender=None, **kwargs):
     log_activity('Worker stopping', event='shutdown', worker_name=hostname, level='warning')
 
 
+def _family_api():
+    api_base = settings.INTERNAL_API_BASE_URL.rstrip('/')
+    return {
+        'api_base': api_base,
+        'update_url': f'{api_base}{settings.API_V1_STR}/families/update',
+        'get_url': f'{api_base}{settings.API_V1_STR}/families/get',
+        'headers': _api_headers(),
+    }
+
+
+def _update_family_status(family_id: str, status: str) -> None:
+    api = _family_api()
+    requests.post(
+        url=api['update_url'],
+        json={"id": family_id, "status": status},
+        headers=api['headers'],
+        timeout=5,
+    )
+
+
+def _load_family(family_id: str) -> dict | None:
+    api = _family_api()
+    get_response = requests.get(
+        url=api['get_url'],
+        params={"file_id": family_id},
+        headers=api['headers'],
+        timeout=5,
+    )
+    if get_response.status_code != 200:
+        return None
+    return get_response.json().get('data') or None
+
+
+def _host_family_path(relative_path: str) -> str:
+    return os.path.join(settings.SERVER_STORAGE_PATH, relative_path.replace('/', os.sep))
+
+
+def _write_family_parameters_xml(file_path: str, types_dict: dict) -> None:
+    XMLgenerator.generate_from_dict(
+        file_path=file_path,
+        params_data=ADSK_READ_PARAMS,
+        types_dict=types_dict or {},
+        fop_path=settings.SP_FILE_PATH,
+    )
+
+
+def _prepare_job_root(job_id: str) -> str:
+    project_root = os.path.join(settings.TASKS_FOLDER, job_id)
+    os.makedirs(jobs_directory(project_root), exist_ok=True)
+    return project_root
+
+
+async def _run_revit_job(project_root: str, job: dict, family_count: int) -> dict:
+    job_id = job['job_id']
+    timeout = int(settings.EXPORT_TIMEOUT) * max(1, family_count)
+    revit_runner = RevitRunner(
+        runner_config={
+            "project_root": project_root,
+            "request_path": request_path(project_root),
+            "result_path": result_path(project_root, job_id),
+            "timeout": timeout,
+            "rsn_file_path": settings.RSN_INI_PATH,
+        },
+        revit_config=job,
+    )
+    return await revit_runner.run_process()
+
+
 @celery_app.task(name="process_family")
 def run_task(family_id, mode):
     log_activity(
@@ -136,6 +220,8 @@ def run_task(family_id, mode):
         target_id=family_id,
         task_name='process_family',
     )
+    if mode == 'read':
+        return run_family_batch([str(family_id)], mode)
     if not _acquire_job_lock('process_family', family_id):
         log_activity(
             'Skipped: another worker has this family',
@@ -168,20 +254,57 @@ def run_task(family_id, mode):
         _release_job_lock('process_family', family_id)
 
 
-async def family_sync_data_task(family_id: str, mode: str):
-    api_base = settings.INTERNAL_API_BASE_URL.rstrip('/')
-    update_url = f'{api_base}{settings.API_V1_STR}/families/update'
-    get_url = f'{api_base}{settings.API_V1_STR}/families/get'
-    headers = _api_headers()
-
-    log_activity('Loading family', event='fetch', target_id=family_id, task_name='process_family')
-    get_response = requests.get(
-        url=get_url,
-        params={"file_id": family_id},
-        headers=headers,
-        timeout=5,
+@celery_app.task(name="process_family_batch")
+def run_family_batch(family_ids, mode='read'):
+    family_ids = [str(family_id) for family_id in (family_ids or [])]
+    log_activity(
+        f'Batch received ({mode}) count={len(family_ids)}',
+        event='received',
+        target_id=family_ids[0] if family_ids else None,
+        task_name='process_family_batch',
     )
-    if get_response.status_code != 200:
+    locked_ids = []
+    try:
+        for family_id in family_ids:
+            if _acquire_job_lock('process_family', family_id):
+                locked_ids.append(family_id)
+            else:
+                log_activity(
+                    'Skipped: another worker has this family',
+                    event='skipped',
+                    target_id=family_id,
+                    task_name='process_family_batch',
+                    level='warning',
+                )
+        if not locked_ids:
+            return True
+        result = asyncio.run(family_batch_sync_task(locked_ids, mode))
+        log_activity(
+            'Batch done' if result else 'Batch failed',
+            event='succeeded' if result else 'failed',
+            target_id=locked_ids[0],
+            task_name='process_family_batch',
+            level='info' if result else 'error',
+        )
+        return result
+    except Exception as exc:
+        log_activity(
+            f'Batch crashed: {exc}',
+            event='failed',
+            target_id=locked_ids[0] if locked_ids else None,
+            task_name='process_family_batch',
+            level='error',
+        )
+        raise
+    finally:
+        for family_id in locked_ids:
+            _release_job_lock('process_family', family_id)
+
+
+def _prepare_family_work_item(family_id: str, project_root: str, mode: str) -> dict | None:
+    log_activity('Loading family', event='fetch', target_id=family_id, task_name='process_family')
+    family_data = _load_family(family_id)
+    if not family_data:
         log_activity(
             'Could not load family from API',
             event='failed',
@@ -189,13 +312,22 @@ async def family_sync_data_task(family_id: str, mode: str):
             task_name='process_family',
             level='error',
         )
-        return False
+        return None
 
-    family_data = get_response.json()['data']
     relative_path = family_data['path']
     title = family_data.get('title') or family_id
-    file_path = os.path.join(settings.SERVER_STORAGE_PATH, relative_path.replace('/', os.sep))
-    if not os.path.exists(file_path):
+    file_path = _host_family_path(relative_path)
+
+    if mode == 'read' and family_already_synchronized(family_data):
+        log_activity(
+            f'{title}: already synchronized with a category',
+            event='skipped',
+            target_id=family_id,
+            task_name='process_family',
+        )
+        return {'skip': True, 'family_id': family_id, 'title': title}
+
+    if family_status_is_missing(family_data) or family_is_missing_on_disk(file_path):
         log_activity(
             f'{title}: file missing in storage',
             event='missing',
@@ -204,89 +336,192 @@ async def family_sync_data_task(family_id: str, mode: str):
             level='error',
             details={'path': relative_path},
         )
-        update_response = requests.post(
-            url=update_url,
-            json={"id": family_id, "status": FamilyFileStatus.FAILED.value},
-            headers=headers,
-            timeout=5,
+        _update_family_status(family_id, FamilyFileStatus.FAILED.value)
+        return {'skip': True, 'failed': True, 'family_id': family_id, 'title': title}
+
+    xml_path = os.path.join(project_root, f'params_{family_id}.xml')
+    _write_family_parameters_xml(xml_path, family_data.get('types_data') or {})
+    return {
+        'skip': False,
+        'family_id': family_id,
+        'title': title,
+        'file_id': family_id,
+        'family_path': file_path,
+        'parameters_config': xml_path,
+        'relative_path': relative_path,
+    }
+
+
+async def family_batch_sync_task(family_ids: list[str], mode: str):
+    remaining = list(family_ids)
+    any_failed = False
+    while remaining:
+        job_id = new_job_id('batch')
+        project_root = _prepare_job_root(job_id)
+        work_items = []
+        for family_id in remaining:
+            item = _prepare_family_work_item(family_id, project_root, mode)
+            if item is None:
+                any_failed = True
+                continue
+            if item.get('skip'):
+                if item.get('failed'):
+                    any_failed = True
+                continue
+            work_items.append(item)
+
+        if not work_items:
+            break
+
+        for item in work_items:
+            log_activity(
+                f"{item['title']}: starting Revit 2022 ({mode})",
+                event='revit_start',
+                target_id=item['family_id'],
+                task_name='process_family_batch',
+                details={'path': item['relative_path'], 'mode': mode},
+            )
+            _update_family_status(item['family_id'], FamilyFileStatus.IN_PROGRESS.value)
+
+        job = build_family_parameters_job(
+            job_id=job_id,
+            families=work_items,
+            access_mode=mode,
+            api_base_url=settings.INTERNAL_API_BASE_URL,
+            api_key=settings.API_SERVICE_TOKEN,
+            project_root=project_root,
+            shared_parameter_file_path=settings.SP_FILE_PATH,
         )
+        write_family_parameters_job(project_root, job)
+        report = await _run_revit_job(project_root, job, len(work_items))
+        progress = read_json_file(progress_path(project_root, job_id))
+        result = read_json_file(result_path(project_root, job_id))
+        work_ids = [item['family_id'] for item in work_items]
+        unfinished = unfinished_family_ids(work_ids, progress)
+
+        completed = {}
+        if progress:
+            for row in progress.get('completed') or []:
+                if isinstance(row, dict) and row.get('file_id'):
+                    completed[str(row['file_id'])] = str(row.get('status') or 'failed')
+
+        for item in work_items:
+            family_id = item['family_id']
+            title = item['title']
+            status = completed.get(family_id)
+            if status == 'ok':
+                _update_family_status(family_id, FamilyFileStatus.SYNCHRONIZED.value)
+                log_activity(
+                    f'{title}: Revit finished',
+                    event='revit_finished',
+                    target_id=family_id,
+                    task_name='process_family_batch',
+                )
+            elif status == 'failed':
+                any_failed = True
+                _update_family_status(family_id, FamilyFileStatus.FAILED.value)
+                log_activity(
+                    f'{title}: Revit failed',
+                    event='revit_failed',
+                    target_id=family_id,
+                    task_name='process_family_batch',
+                    level='error',
+                )
+
+        process_finished = report.get('process_result') == ProcessStatus.FINISHED.value
+        if unfinished and not process_finished:
+            crashed_id = current_unfinished_family_id(progress, unfinished)
+            if crashed_id:
+                any_failed = True
+                _update_family_status(crashed_id, FamilyFileStatus.FAILED.value)
+                log_activity(
+                    'Revit 2022 stopped before this family finished',
+                    event='revit_failed',
+                    target_id=crashed_id,
+                    task_name='process_family_batch',
+                    level='error',
+                    details={
+                        'reason': report.get('revit_result') or report.get('process_result'),
+                    },
+                )
+                remaining = [family_id for family_id in unfinished if family_id != crashed_id]
+            else:
+                remaining = unfinished
+            continue
+
+        if unfinished and process_finished:
+            for family_id in unfinished:
+                any_failed = True
+                _update_family_status(family_id, FamilyFileStatus.FAILED.value)
+            if result and result.get('status') != 'ok':
+                log_activity(
+                    f"family_parameters job failed: {result.get('message')}",
+                    event='revit_failed',
+                    target_id=unfinished[0],
+                    task_name='process_family_batch',
+                    level='error',
+                )
+        remaining = []
+
+    return not any_failed
+
+
+async def family_sync_data_task(family_id: str, mode: str):
+    job_id = new_job_id(f'family_{family_id}')
+    project_root = _prepare_job_root(job_id)
+    item = _prepare_family_work_item(family_id, project_root, mode)
+    if item is None:
         return False
+    if item.get('skip'):
+        return not item.get('failed')
 
     log_activity(
-        f'{title}: starting Revit ({mode})',
+        f"{item['title']}: starting Revit 2022 ({mode})",
         event='revit_start',
         target_id=family_id,
         task_name='process_family',
-        details={'path': relative_path, 'mode': mode},
+        details={'path': item['relative_path'], 'mode': mode},
     )
-    update_response = requests.post(
-        url=update_url,
-        json={"id": family_id, "status": FamilyFileStatus.IN_PROGRESS.value},
-        headers=headers,
-        timeout=5,
+    _update_family_status(family_id, FamilyFileStatus.IN_PROGRESS.value)
+    job = build_family_parameters_job(
+        job_id=job_id,
+        families=[item],
+        access_mode=mode,
+        api_base_url=settings.INTERNAL_API_BASE_URL,
+        api_key=settings.API_SERVICE_TOKEN,
+        project_root=project_root,
+        shared_parameter_file_path=settings.SP_FILE_PATH,
     )
-
-    params_data = [
-        ("ADSK_Наименование", None),
-        ("ADSK_Количество", "1"),
-        ("ADSK_Марка", None),
-        ("ADSK_Код изделия", None),
-        ("ADSK_Завод-изготовитель", None),
-        ("ADSK_Техническая характеристика", None),
-        ("ADSK_Единица измерения", "шт."),
-        ("ADSK_Масса", None),
-    ]
-    XMLgenerator.generate_from_dict(
-        file_path=settings.PARAMETERS_CONFIG_PATH,
-        params_data=params_data,
-        types_dict=family_data.get('types_data') or {},
-        fop_path=settings.SP_FILE_PATH
-    )
-
-    os.makedirs(settings.TASKS_FOLDER, exist_ok=True)
-    revit_runner = RevitRunner(
-        runner_config={
-            "revit_config_path": os.path.join(settings.TASKS_FOLDER, f'task_{family_id}.json'),
-            "timeout": settings.EXPORT_TIMEOUT,
-            "rsn_file_path": settings.RSN_INI_PATH,
-        },
-        revit_config={
-            "StartupApp": "add_shared_parameters",
-            "ParametersConfig": settings.PARAMETERS_CONFIG_PATH,
-            "TargetFilePath": file_path,
-            "FileID": family_id,
-            "AccessMode": mode,
-            "ApiKey": settings.API_SERVICE_TOKEN,
-            "ApiBaseUrl": settings.INTERNAL_API_BASE_URL.rstrip('/'),
-        },
-    )
-    report = await revit_runner.run_process()
-
-    if report['process_result'] == ProcessStatus.FINISHED.value:
+    write_family_parameters_job(project_root, job)
+    report = await _run_revit_job(project_root, job, 1)
+    progress = read_json_file(progress_path(project_root, job_id))
+    status = None
+    if progress:
+        for row in progress.get('completed') or []:
+            if isinstance(row, dict) and str(row.get('file_id')) == str(family_id):
+                status = str(row.get('status') or '')
+    if status == 'ok' and report.get('process_result') == ProcessStatus.FINISHED.value:
         file_status = FamilyFileStatus.SYNCHRONIZED.value
         log_activity(
-            f'{title}: Revit finished',
+            f"{item['title']}: Revit finished",
             event='revit_finished',
             target_id=family_id,
             task_name='process_family',
         )
+        ok = True
     else:
         file_status = FamilyFileStatus.FAILED.value
         reason = report.get('revit_result') or report.get('process_result') or 'unknown error'
         log_activity(
-            f'{title}: Revit failed — {reason}',
+            f"{item['title']}: Revit failed — {reason}",
             event='revit_failed',
             target_id=family_id,
             task_name='process_family',
             level='error',
         )
-    final_response = requests.post(
-        url=update_url,
-        json={"id": family_id, "status": file_status},
-        headers=headers,
-        timeout=5,
-    )
-    return True
+        ok = False
+    _update_family_status(family_id, file_status)
+    return ok
 
 
 @celery_app.task(name="export_ifc")
