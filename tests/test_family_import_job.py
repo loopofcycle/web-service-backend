@@ -124,6 +124,12 @@ def test_read_from_storage_ids_keep_request_order_without_duplicates():
     ]
 
 
+def test_read_batches_use_one_revit_process_by_default():
+    ids = [f"id-{index}" for index in range(3)]
+    batches = split_family_batches(ids)
+    assert batches == [ids]
+
+
 def test_split_family_batches_keeps_every_id():
     ids = [f"id-{index}" for index in range(7)]
     batches = split_family_batches(ids, worker_count=3)
