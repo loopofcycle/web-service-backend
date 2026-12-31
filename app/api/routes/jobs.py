@@ -15,6 +15,7 @@ from app.api.routes.db_utils import sync_families_from_storage
 from app.api.routes.family_files import process_group_of_files
 from app.api.schemas import Response, FamilyFileStatus, FamilyWriteRequest
 from service.file_utils import FileUtils
+from service.revit_job import should_queue_family_for_read
 
 
 router = APIRouter(prefix=f"{settings.API_V1_STR}/jobs", tags=["jobs"])
@@ -50,7 +51,6 @@ async def read_from_storage(
         FamilyFileStatus.PENDING.value,
         FamilyFileStatus.UPDATED.value,
         FamilyFileStatus.FAILED.value,
-        FamilyFileStatus.MISSING.value,
         FamilyFileStatus.IN_PROGRESS.value,
         'new',
     )
@@ -65,7 +65,10 @@ async def read_from_storage(
             )
         )
     )
-    families = files_query.scalars().all()
+    families = [
+        family for family in files_query.scalars().all()
+        if should_queue_family_for_read(family)
+    ]
     response = await process_group_of_files(
         id_list=[str(family.id) for family in families],
         mode='read',

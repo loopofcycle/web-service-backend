@@ -24,6 +24,7 @@ from service.family_paths import (
     rename_existing_files,
     rfa_relative_with_title,
 )
+from service.revit_job import split_family_batches
 
 router = APIRouter(prefix=f"{settings.API_V1_STR}/families", tags=["families"])
 
@@ -466,10 +467,16 @@ async def process_group_of_files(
     )
     celery_app = Celery(settings.CELERY_WORKER_NAME, broker=broker_url)
 
-    job_signatures = [
-        celery_app.signature("process_family", args=[family_id, mode]) 
-        for family_id in id_list
-    ]
+    if mode == 'read':
+        job_signatures = [
+            celery_app.signature("process_family_batch", args=[batch, mode])
+            for batch in split_family_batches(id_list)
+        ]
+    else:
+        job_signatures = [
+            celery_app.signature("process_family", args=[family_id, mode])
+            for family_id in id_list
+        ]
     
     job_group = group(job_signatures)
     result = job_group.apply_async()
