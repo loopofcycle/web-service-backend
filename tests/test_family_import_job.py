@@ -10,6 +10,7 @@ from service.revit_job import (
     family_already_synchronized,
     jobs_directory,
     request_path,
+    requested_family_ids,
     revit_2022_executable,
     revit_2022_launch_args,
     should_queue_family_for_read,
@@ -102,6 +103,25 @@ def test_read_queue_skips_missing_and_synchronized_with_category():
     assert should_queue_family_for_read(pending) is True
     assert family_already_synchronized({"status": "synchronized", "category_id": "cat-1"}) is True
     assert family_already_synchronized({"status": "synchronized", "category_id": None}) is False
+
+
+def test_read_from_storage_ids_keep_request_order_without_duplicates():
+    assert requested_family_ids(None) == []
+    assert requested_family_ids(SimpleNamespace()) == []
+    assert requested_family_ids(
+        SimpleNamespace(
+            id="c9736bcd-2f2f-459b-9565-28482bf2f232",
+            ids=[
+                "5a5e584f-fbcb-4060-9534-c5ae02856100",
+                "c9736bcd-2f2f-459b-9565-28482bf2f232",
+                "985419f8-6fb7-4e44-90d5-3b61f1e2fa06",
+            ],
+        )
+    ) == [
+        "c9736bcd-2f2f-459b-9565-28482bf2f232",
+        "5a5e584f-fbcb-4060-9534-c5ae02856100",
+        "985419f8-6fb7-4e44-90d5-3b61f1e2fa06",
+    ]
 
 
 def test_split_family_batches_keeps_every_id():

@@ -15,7 +15,7 @@ from app.api.routes.db_utils import sync_families_from_storage
 from app.api.routes.family_files import process_group_of_files
 from app.api.schemas import Response, FamilyFileStatus, FamilyWriteRequest
 from service.file_utils import FileUtils
-from service.revit_job import should_queue_family_for_read
+from service.revit_job import requested_family_ids, should_queue_family_for_read
 
 
 router = APIRouter(prefix=f"{settings.API_V1_STR}/jobs", tags=["jobs"])
@@ -42,8 +42,9 @@ async def run_storage_scan() -> dict:
         return await sync_families_from_storage(session)
 
 
-@router.post("/read_from_storage", summary="read family data in Revit 2022", description="Opens pending family files via revit-family-parameters-management and writes category, types, and parameters to db.", response_model=Response)
+@router.post("/read_from_storage", summary="read family data in Revit 2022", description="Opens pending family files via revit-family-parameters-management and writes category, types, and parameters to db. Optional body ids limits the run to those families.", response_model=Response)
 async def read_from_storage(
+    request_info: Optional[FamilyWriteRequest] = Body(default=None),
     session: AsyncSession = Depends(get_session),
     _auth: None = Depends(require_service_auth),
 ):
@@ -54,17 +55,27 @@ async def read_from_storage(
         FamilyFileStatus.IN_PROGRESS.value,
         'new',
     )
-    files_query = await session.execute(
-        select(FamilyFile).where(
-            or_(
-                FamilyFile.status.in_(statuses),
-                and_(
-                    FamilyFile.category_id.is_(None),
-                    FamilyFile.status == FamilyFileStatus.SYNCHRONIZED.value,
-                ),
-            )
+    requested_ids = requested_family_ids(request_info)
+    filters = [
+        or_(
+            FamilyFile.status.in_(statuses),
+            and_(
+                FamilyFile.category_id.is_(None),
+                FamilyFile.status == FamilyFileStatus.SYNCHRONIZED.value,
+            ),
         )
-    )
+    ]
+    if requested_ids:
+        for family_id in requested_ids:
+            file_query = await session.execute(select(FamilyFile).where(FamilyFile.id == family_id))
+            if not file_query.scalars().first():
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"family id={family_id} not found",
+                )
+        filters.append(FamilyFile.id.in_(requested_ids))
+
+    files_query = await session.execute(select(FamilyFile).where(*filters))
     families = [
         family for family in files_query.scalars().all()
         if should_queue_family_for_read(family)

@@ -81,6 +81,18 @@ def family_status_is_missing(family_data: dict) -> bool:
     return str(family_data.get("status") or "") == "missing"
 
 
+def requested_family_ids(request_info) -> list[str]:
+    ids: list[str] = []
+    if request_info:
+        request_id = getattr(request_info, "id", None)
+        if request_id:
+            ids.append(str(request_id))
+        for family_id in getattr(request_info, "ids", None) or []:
+            if family_id:
+                ids.append(str(family_id))
+    return list(dict.fromkeys(ids))
+
+
 def should_queue_family_for_read(family) -> bool:
     status = getattr(family, "status", None) or ""
     category_id = getattr(family, "category_id", None)
