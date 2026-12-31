@@ -13,7 +13,7 @@ FAMILY_PARAMETERS_JOB_TYPE = "family_parameters"
 FAMILY_PARAMETERS_REQUEST_NAME = "family_parameters.request.json"
 FAMILY_PARAMETERS_RESULT_SUFFIX = ".family_parameters.result.json"
 FAMILY_PARAMETERS_PROGRESS_SUFFIX = ".family_parameters.progress.json"
-READ_BATCH_WORKER_COUNT = 3
+READ_BATCH_WORKER_COUNT = 1
 COMPLETION_MARKERS = (
     "[app_stopped]",
     "[app_stoped]",
