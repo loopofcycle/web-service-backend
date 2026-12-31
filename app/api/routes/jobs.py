@@ -7,7 +7,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, status
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
+from app.core.config import apply_redis_password, settings
 from app.core.security import require_service_auth
 from app.db.engine import get_session, async_session_factory
 from app.db.models import FamilyFile
@@ -118,10 +118,15 @@ def _broker_urls() -> list[str]:
     for url in (
         os.getenv('CELERY_BROKER_URL'),
         os.getenv('REDIS_URL'),
+        settings.CELERY_BROKER_URL,
+        settings.REDIS_URL,
         settings.BROKER_URL,
     ):
-        if url and url not in urls:
-            urls.append(url)
+        if not url:
+            continue
+        authenticated = apply_redis_password(url)
+        if authenticated not in urls:
+            urls.append(authenticated)
     return urls
 
 

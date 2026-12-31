@@ -1,7 +1,9 @@
 import os
 import pathlib
+from urllib.parse import quote, urlparse, urlunparse
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import Field, computed_field
+from pydantic import Field, computed_field, model_validator
 from sqlalchemy.engine import URL
 
 
@@ -77,10 +79,28 @@ class Settings(BaseSettings):
 
     CELERY_WORKER_NAME: str = "celery_tasks"
     BROKER_URL: str = "redis://localhost:6379/0"
+    REDIS_URL: str = ""
+    CELERY_BROKER_URL: str = ""
+    REDIS_HOST: str = Field(default="localhost")
+    REDIS_PORT: int = Field(default=6379)
+    REDIS_PASSWORD: str = Field(default="")
     CELERY_QUEUES: list = [
         "worker_1",
         "worker_2",
     ]
+
+    @model_validator(mode="after")
+    def inject_redis_password(self):
+        if not self.REDIS_PASSWORD:
+            return self
+        self.BROKER_URL = apply_redis_password(self.BROKER_URL, self.REDIS_PASSWORD)
+        if self.REDIS_URL:
+            self.REDIS_URL = apply_redis_password(self.REDIS_URL, self.REDIS_PASSWORD)
+        if self.CELERY_BROKER_URL:
+            self.CELERY_BROKER_URL = apply_redis_password(
+                self.CELERY_BROKER_URL, self.REDIS_PASSWORD
+            )
+        return self
 
     REVIT_EXPORT_MODE: str = "sync"
     EXPORT_TIMEOUT: int = 3600
@@ -123,6 +143,38 @@ class Settings(BaseSettings):
             port=self.POSTGRES_PORT,
             database=self.POSTGRES_DB,
         )
+
+
+def apply_redis_password(url: str, password: str | None = None) -> str:
+    """Insert REDIS_PASSWORD into a Redis URL that has no credentials."""
+    if not url:
+        return url
+    secret = password if password is not None else settings.REDIS_PASSWORD
+    if not secret:
+        return url
+    parsed = urlparse(url)
+    if parsed.scheme not in {"redis", "rediss"}:
+        return url
+    if parsed.password is not None:
+        return url
+    hostname = parsed.hostname or "localhost"
+    port = f":{parsed.port}" if parsed.port else ""
+    username = parsed.username or ""
+    if username:
+        userinfo = f"{quote(username, safe='')}:{quote(secret, safe='')}@"
+    else:
+        userinfo = f":{quote(secret, safe='')}@"
+    netloc = f"{userinfo}{hostname}{port}"
+    return urlunparse(
+        (
+            parsed.scheme,
+            netloc,
+            parsed.path,
+            parsed.params,
+            parsed.query,
+            parsed.fragment,
+        )
+    )
 
 
 settings = Settings()

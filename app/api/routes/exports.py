@@ -7,7 +7,7 @@ from celery.app import Celery
 from app.api.routes.files import _get_file_or_404
 from app.api.schemas import IfcExportRequest, Response, ViewerFileStatus
 from app.api.serializers import file_public_dict
-from app.core.config import settings
+from app.core.config import apply_redis_password, settings
 from app.core.security import require_service_auth
 from app.db.engine import get_session
 
@@ -15,7 +15,11 @@ router = APIRouter(prefix=f"{settings.API_V1_STR}/exports", tags=["exports"])
 
 
 def _celery_app() -> Celery:
-    broker_url = os.getenv("CELERY_BROKER_URL", settings.BROKER_URL)
+    broker_url = apply_redis_password(
+        os.getenv("CELERY_BROKER_URL")
+        or settings.CELERY_BROKER_URL
+        or settings.BROKER_URL
+    )
     return Celery(settings.CELERY_WORKER_NAME, broker=broker_url)
 
 

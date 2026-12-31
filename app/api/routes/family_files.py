@@ -7,7 +7,7 @@ from starlette.responses import FileResponse
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
+from app.core.config import apply_redis_password, settings
 from app.core.security import (
     OptionalUser,
     resolve_under_storage,
@@ -459,8 +459,12 @@ async def process_group_of_files(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                                 detail=f"family id={family_id} not found")
 
-    BROKER_URL = os.getenv("CELERY_BROKER_URL", "redis://redis_service:6379/0")
-    celery_app = Celery(settings.CELERY_WORKER_NAME, broker=BROKER_URL)
+    broker_url = apply_redis_password(
+        os.getenv("CELERY_BROKER_URL")
+        or settings.CELERY_BROKER_URL
+        or settings.BROKER_URL
+    )
+    celery_app = Celery(settings.CELERY_WORKER_NAME, broker=broker_url)
 
     job_signatures = [
         celery_app.signature("process_family", args=[family_id, mode]) 
