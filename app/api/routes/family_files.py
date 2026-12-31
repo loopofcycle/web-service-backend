@@ -8,9 +8,14 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import apply_redis_password, settings
-from app.core.security import resolve_under_storage, require_service_auth, service_token_matches
+from app.core.security import (
+    OptionalUser,
+    resolve_under_storage,
+    require_service_auth,
+    service_token_matches,
+)
 from app.db.engine import get_session
-from app.db.models import Category, FamilyFile, FamilyType, SpecParamSet, User
+from app.db.models import Category, FamilyFile, FamilyType, SpecParamSet
 from app.api.schemas import Response, FamilyFileRequest, FamilyFileStatus, FamilyRenameRequest, FamilyWriteRequest
 from celery.app import Celery
 from celery import group
@@ -27,17 +32,6 @@ PUBLIC_FAMILY_NAME_PREFIX = "ADSK"
 
 def family_requires_login(title: str | None) -> bool:
     return not (title or "").startswith(PUBLIC_FAMILY_NAME_PREFIX)
-
-
-async def _registered_user_id(session: AsyncSession, user_id: Optional[str]) -> bool:
-    if not user_id:
-        return False
-    try:
-        parsed = uuid.UUID(str(user_id))
-    except ValueError:
-        return False
-    user_query = await session.execute(select(User.id).where(User.id == parsed))
-    return user_query.scalars().first() is not None
 
 
 @router.post("/add", summary="add family to db", description="service utils", response_model=Response)
@@ -172,7 +166,7 @@ async def download_preview(file_id: str, session: AsyncSession = Depends(get_ses
 @router.get("/download", summary="download family file", description="service utils")
 async def download_family(
     file_id: str,
-    user_id: Optional[str] = None,
+    current_user: OptionalUser,
     session: AsyncSession = Depends(get_session),
     authorization: Optional[str] = Header(default=None),
     x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
@@ -185,8 +179,7 @@ async def download_family(
 
     if family_requires_login(family_file.title):
         service_ok = service_token_matches(authorization, x_api_key)
-        registered = await _registered_user_id(session, user_id)
-        if not service_ok and not registered:
+        if not service_ok and current_user is None:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="registration required to download this family",

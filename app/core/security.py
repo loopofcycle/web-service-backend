@@ -1,11 +1,17 @@
 import hashlib
 import secrets
+import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, Request, Response, status
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.db.engine import get_session
+from app.db.models import User, UserSession
 
 _PASSWORD_ROUNDS = 120_000
 
@@ -100,3 +106,124 @@ async def require_service_auth(
 
 
 ServiceAuth = Annotated[None, Depends(require_service_auth)]
+
+
+def hash_session_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def session_cookie_secure(request: Request) -> bool:
+    forwarded = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    if forwarded:
+        return forwarded == "https"
+    return request.url.scheme == "https"
+
+
+def set_session_cookie(response: Response, request: Request, token: str) -> None:
+    max_age = max(int(settings.SESSION_TTL_HOURS), 1) * 3600
+    response.set_cookie(
+        key=settings.SESSION_COOKIE_NAME,
+        value=token,
+        max_age=max_age,
+        httponly=True,
+        samesite="lax",
+        secure=session_cookie_secure(request),
+        path="/",
+    )
+
+
+def clear_session_cookie(response: Response, request: Request) -> None:
+    response.delete_cookie(
+        key=settings.SESSION_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=session_cookie_secure(request),
+    )
+
+
+def extract_user_session_token(
+    authorization: str | None = None,
+    cookie_token: str | None = None,
+) -> str | None:
+    bearer = _extract_bearer(authorization)
+    if bearer and not service_token_matches(authorization, None):
+        return bearer
+    if cookie_token:
+        return cookie_token.strip() or None
+    return None
+
+
+async def create_user_session(session: AsyncSession, user: User) -> str:
+    token = secrets.token_urlsafe(32)
+    ttl_hours = max(int(settings.SESSION_TTL_HOURS), 1)
+    session.add(
+        UserSession(
+            id=uuid.uuid4(),
+            user_id=user.id,
+            token_hash=hash_session_token(token),
+            expires_at=_utcnow() + timedelta(hours=ttl_hours),
+        )
+    )
+    await session.commit()
+    return token
+
+
+async def load_user_for_session_token(session: AsyncSession, token: str | None) -> User | None:
+    if not token:
+        return None
+
+    token_hash = hash_session_token(token)
+    session_query = await session.execute(
+        select(UserSession).where(UserSession.token_hash == token_hash)
+    )
+    user_session = session_query.scalars().first()
+    if not user_session:
+        return None
+
+    if user_session.expires_at <= _utcnow():
+        await session.delete(user_session)
+        await session.commit()
+        return None
+
+    user_query = await session.execute(select(User).where(User.id == user_session.user_id))
+    return user_query.scalars().first()
+
+
+async def revoke_user_session(session: AsyncSession, token: str | None) -> None:
+    if not token:
+        return
+    await session.execute(
+        delete(UserSession).where(UserSession.token_hash == hash_session_token(token))
+    )
+    await session.commit()
+
+
+async def get_optional_user(
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    authorization: Annotated[str | None, Header()] = None,
+) -> User | None:
+    cookie_token = request.cookies.get(settings.SESSION_COOKIE_NAME)
+    token = extract_user_session_token(authorization, cookie_token)
+    return await load_user_for_session_token(session, token)
+
+
+async def require_user_session(
+    user: Annotated[User | None, Depends(get_optional_user)],
+) -> User:
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="login session required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return user
+
+
+CurrentUser = Annotated[User, Depends(require_user_session)]
+OptionalUser = Annotated[User | None, Depends(get_optional_user)]

@@ -18,8 +18,12 @@ class Settings(BaseSettings):
         extra="ignore",
     )
     API_V1_STR: str = "/api/v1"
+    # Off in production. Set DEV_MODE=true to expose /docs, /redoc, and /openapi.json.
+    DEV_MODE: bool = False
     FRONTEND_HOST: str = "http://localhost"
     CORS_ORIGINS: str = "http://localhost,http://localhost:80,http://127.0.0.1"
+    SESSION_TTL_HOURS: int = 168
+    SESSION_COOKIE_NAME: str = "eb_session"
 
     # Public URL used in API responses (download/preview links)
     PUBLIC_API_BASE_URL: str = "http://localhost:5000"
@@ -114,9 +118,13 @@ class Settings(BaseSettings):
     @computed_field
     @property
     def cors_origin_list(self) -> list[str]:
-        origins = [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+        origins = [
+            o.strip().rstrip("/")
+            for o in self.CORS_ORIGINS.split(",")
+            if o.strip() and o.strip() != "*"
+        ]
         frontend = self.FRONTEND_HOST.rstrip("/")
-        if frontend and frontend not in origins:
+        if frontend and frontend != "*" and frontend not in origins:
             origins.append(frontend)
         return origins
 
