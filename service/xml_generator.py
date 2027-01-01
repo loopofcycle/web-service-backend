@@ -59,11 +59,11 @@ class XMLgenerator:
                 param = ET.SubElement(params_container, "ControlledParameter")
                 ET.SubElement(param, "Name").text = p_name
                 ET.SubElement(param, "Group").text = "Text"
-                
+
                 if p_value is not None:
                     ET.SubElement(param, "Value").text = str(p_value)
-                
-            ET.SubElement(param, "IsInstance").text = "false"
+
+                ET.SubElement(param, "IsInstance").text = "false"
 
         # 5. Форматирование (Pretty Print)
         xml_str = ET.tostring(root, encoding='utf-8')

@@ -23,13 +23,16 @@ FAMILY_PARAMETERS_DONE_MARKER = "family_parameters is done"
 
 ADSK_READ_PARAMS = [
     ("ADSK_Наименование", None),
-    ("ADSK_Количество", "1"),
+    ("ADSK_Количество", None),
     ("ADSK_Марка", None),
     ("ADSK_Код изделия", None),
     ("ADSK_Завод-изготовитель", None),
     ("ADSK_Техническая характеристика", None),
-    ("ADSK_Единица измерения", "шт."),
+    ("ADSK_Единица измерения", None),
     ("ADSK_Масса", None),
+    ("ADSK_Примечание", None),
+    ("EI_UUID", None),
+    ("ADSK_Версия семейства", None),
 ]
 
 
