@@ -146,6 +146,7 @@ async def get_family(
 
 
 @router.get("/preview_pic", summary="download family preview picture", description="service utils")
+@router.get("/preview_pic/", include_in_schema=False)
 async def download_preview(file_id: str, session: AsyncSession = Depends(get_session)):
     file_query = await session.execute(select(FamilyFile).where(FamilyFile.id == file_id))
     family_file = file_query.scalars().first()
@@ -159,9 +160,12 @@ async def download_preview(file_id: str, session: AsyncSession = Depends(get_ses
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail="file not found")
 
-    return FileResponse(path=str(picture_path),
-                        media_type='application/octet-stream',
-                        filename=family_file.title + '.jpg')
+    return FileResponse(
+        path=str(picture_path),
+        media_type='image/jpeg',
+        filename=family_file.title + '.jpg',
+        content_disposition_type='inline',
+    )
 
 
 @router.get("/download", summary="download family file", description="service utils")
