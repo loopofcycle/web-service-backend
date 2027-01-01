@@ -27,6 +27,7 @@ class FamilyFileRequest(BaseModel):
     updated_at: str | None = None
     size: int | None = None
     revit_version: str | None = None
+    family_version: str | None = None
 
 
 class FamilyWriteRequest(BaseModel):
