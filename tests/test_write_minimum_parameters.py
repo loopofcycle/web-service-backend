@@ -160,3 +160,13 @@ def test_revit_2011_product_string_is_not_later(tmp_path):
     _write_utf16(path, "Autodesk Revit MEP 2011 (Build: 20100903_2115)".encode("utf-16-le"))
     assert rfa_saved_format_year(str(path)) == 2011
     assert family_saved_by_later_revit(str(path)) is False
+
+
+def test_revit_2013_build_clock_2030_is_not_later(tmp_path):
+    path = tmp_path / "revit2013.rfa"
+    _write_utf16(
+        path,
+        "Autodesk Revit 2013 (Build: 20120221_2030(x64))".encode("utf-16-le"),
+    )
+    assert rfa_saved_format_year(str(path)) == 2013
+    assert family_saved_by_later_revit(str(path)) is False

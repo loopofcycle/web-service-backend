@@ -1,6 +1,7 @@
 """Build add,write parameter configs from catalog rows."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -99,27 +100,7 @@ def rfa_saved_format_year(file_path: str) -> int | None:
         if year_text.isdigit():
             years.append(int(year_text))
 
-    stamp = "(x64)".encode("utf-16-le")
-    search_from = 0
-    while True:
-        stamp_at = data.find(stamp, search_from)
-        if stamp_at < 0:
-            break
-        window_start = max(0, stamp_at - 64)
-        window = data[window_start:stamp_at]
-        years.extend(_utf16_years(window))
-        search_from = stamp_at + len(stamp)
-
-    for product in ("Autodesk Revit", "Revit Architecture", "Revit Structure", "Revit MEP"):
-        encoded = product.encode("utf-16-le")
-        search_from = 0
-        while True:
-            found = data.find(encoded, search_from)
-            if found < 0:
-                break
-            snippet = data[found: found + 80]
-            years.extend(_utf16_years(snippet))
-            search_from = found + len(encoded)
+    years.extend(_window_years(data))
 
     plausible = [year for year in years if 2000 <= year <= 2035]
     return max(plausible) if plausible else None
@@ -130,12 +111,41 @@ def family_saved_by_later_revit(file_path: str, current_year: int = REVIT_2022_Y
     return year is not None and year > current_year
 
 
-def _utf16_years(data: bytes) -> list[int]:
-    years = []
+_PRODUCT_YEAR = re.compile(
+    r"(?:Autodesk Revit(?: Architecture| Structure| MEP)?|Revit Architecture|Revit Structure|Revit MEP)\s+(20\d{2})"
+)
+_BUILD_STAMP_YEAR = re.compile(r"(20\d{2})\d{4}_\d{4}")
+_ISOLATED_YEAR = re.compile(r"(?<!\d)(?<!\d{8}_)(20\d{2})(?!\d)")
+
+
+def _window_years(data: bytes) -> list[int]:
+    years: list[int] = []
+    stamp = "(x64)".encode("utf-16-le")
+    search_from = 0
+    while True:
+        stamp_at = data.find(stamp, search_from)
+        if stamp_at < 0:
+            break
+        years.extend(_utf16_catalog_years(data[max(0, stamp_at - 64):stamp_at]))
+        search_from = stamp_at + len(stamp)
+
+    for product in ("Autodesk Revit", "Revit Architecture", "Revit Structure", "Revit MEP"):
+        encoded = product.encode("utf-16-le")
+        search_from = 0
+        while True:
+            found = data.find(encoded, search_from)
+            if found < 0:
+                break
+            years.extend(_utf16_catalog_years(data[found:found + 80]))
+            search_from = found + len(encoded)
+    return years
+
+
+def _utf16_catalog_years(data: bytes) -> list[int]:
+    years: list[int] = []
     for blob in (data, data[1:] if len(data) > 1 else b""):
         text = blob.decode("utf-16-le", errors="ignore")
-        for index in range(0, max(0, len(text) - 3)):
-            chunk = text[index:index + 4]
-            if len(chunk) == 4 and chunk.startswith("20") and chunk.isdigit():
-                years.append(int(chunk))
+        years.extend(int(match) for match in _PRODUCT_YEAR.findall(text))
+        years.extend(int(match) for match in _BUILD_STAMP_YEAR.findall(text))
+        years.extend(int(match) for match in _ISOLATED_YEAR.findall(text))
     return years
