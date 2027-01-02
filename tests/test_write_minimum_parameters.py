@@ -4,6 +4,8 @@ from service.family_write import (
     EI_UUID_PARAM,
     FAMILY_VERSION_PARAM,
     MINIMUM_ADSK_PARAMS,
+    QUANTITY_PARAM,
+    QUANTITY_VALUE,
     build_write_types_dict,
     family_saved_by_later_revit,
     rfa_saved_format_year,
@@ -52,7 +54,7 @@ def test_write_types_keep_database_values_and_always_set_identity():
     params = types_dict["Кран писсуарный"]["parameters"]
     assert params["ADSK_Наименование"] == "Кран писсуарный"
     assert params["ADSK_Единица измерения"] == "шт."
-    assert params["ADSK_Количество"] == "1"
+    assert params[QUANTITY_PARAM] == QUANTITY_VALUE
     assert "ADSK_Марка" not in params
     assert "ADSK_Техническая характеристика" not in params
     assert "ADSK_Масса" not in params
@@ -77,9 +79,34 @@ def test_write_identity_when_type_row_has_no_adsk_values():
     }
     params = build_write_types_dict(family_data)[" "]["parameters"]
     assert params == {
+        QUANTITY_PARAM: QUANTITY_VALUE,
         EI_UUID_PARAM: FAMILY_ID,
         FAMILY_VERSION_PARAM: "1.0.0",
     }
+
+
+def test_write_types_always_send_quantity_one():
+    family_data = {
+        "id": FAMILY_ID,
+        "family_version": "1.0.0",
+        "types_data": {
+            "empty": {
+                "name": "empty",
+                "parameters": {"ADSK_Количество": None, "count": None},
+            },
+            "zero": {
+                "name": "zero",
+                "parameters": {"ADSK_Количество": 0},
+            },
+            "other": {
+                "name": "other",
+                "parameters": {"count": 4},
+            },
+        },
+    }
+    types_dict = build_write_types_dict(family_data)
+    for type_name in ("empty", "zero", "other"):
+        assert types_dict[type_name]["parameters"][QUANTITY_PARAM] == QUANTITY_VALUE
 
 
 def test_write_and_read_use_one_revit_batch():
@@ -121,7 +148,7 @@ def test_xml_keeps_identity_values(tmp_path):
     assert "ADSK_Версия семейства" in text
     assert "1.0.0" in text
     assert "ADSK_Примечание" in text
-    assert "<Value>1</Value>" not in text
+    assert "<Value>1</Value>" in text
     assert "шт." not in text
 
 

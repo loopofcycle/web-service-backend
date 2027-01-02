@@ -21,6 +21,8 @@ MINIMUM_ADSK_PARAMS = (
 
 EI_UUID_PARAM = "EI_UUID"
 FAMILY_VERSION_PARAM = "ADSK_Версия семейства"
+QUANTITY_PARAM = "ADSK_Количество"
+QUANTITY_VALUE = "1"
 
 _SPEC_KEYS = {
     "ADSK_Наименование": ("ADSK_Наименование", "name"),
@@ -67,9 +69,12 @@ def build_write_types_dict(family_data: dict) -> dict:
         parameters = payload.get("parameters") or {}
         written: dict[str, str] = {}
         for adsk_name in MINIMUM_ADSK_PARAMS:
+            if adsk_name == QUANTITY_PARAM:
+                continue
             value = lookup_type_parameter(parameters, adsk_name)
             if value is not None:
                 written[adsk_name] = value
+        written[QUANTITY_PARAM] = QUANTITY_VALUE
         written[EI_UUID_PARAM] = family_id
         written[FAMILY_VERSION_PARAM] = family_version
         result[key] = {
