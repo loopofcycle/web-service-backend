@@ -35,6 +35,16 @@ def family_requires_login(title: str | None) -> bool:
     return not (title or "").startswith(PUBLIC_FAMILY_NAME_PREFIX)
 
 
+def parse_family_id(value: str) -> uuid.UUID:
+    try:
+        return uuid.UUID(str(value))
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="id must be a UUID",
+        ) from exc
+
+
 @router.post("/add", summary="add family to db", description="service utils", response_model=Response)
 async def add_family(
     request_info: FamilyFileRequest,
@@ -59,6 +69,7 @@ async def add_family(
         status=request_info.status or FamilyFileStatus.PENDING.value,
         size=request_info.size or 0,
         revit_version=request_info.revit_version or '2022',
+        family_version=request_info.family_version or '1.0.0',
     )
     session.add(family_file)
     await session.commit()
@@ -90,6 +101,7 @@ async def get_families(session: AsyncSession = Depends(get_session)):
             'file_link': f'{base}{settings.API_V1_STR}/families/download?file_id={f.id}',
             'image_link': f'{base}{settings.API_V1_STR}/families/preview_pic?file_id={f.id}',
             'revit_version': f.revit_version,
+            'family_version': f.family_version,
             'requires_login': family_requires_login(f.title),
         })
     return data
@@ -108,7 +120,9 @@ async def get_family(
 
     family_file = None
     if file_id:
-        file_query = await session.execute(select(FamilyFile).where(FamilyFile.id == file_id))
+        file_query = await session.execute(
+            select(FamilyFile).where(FamilyFile.id == parse_family_id(file_id))
+        )
         family_file = file_query.scalars().first()
     elif path:
         file_query = await session.execute(select(FamilyFile).where(FamilyFile.path == path))
@@ -208,7 +222,9 @@ async def update_family(
     if not request_info.id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="id is required")
 
-    file_query = await session.execute(select(FamilyFile).where(FamilyFile.id == request_info.id))
+    file_query = await session.execute(
+        select(FamilyFile).where(FamilyFile.id == parse_family_id(request_info.id))
+    )
     family_file = file_query.scalars().first()
     if not family_file:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,

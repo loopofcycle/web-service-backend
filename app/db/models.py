@@ -77,6 +77,7 @@ class FamilyFile(Base):
     status = Column(String(128), unique=False, nullable=False)
     path = Column(String(512), unique=True, nullable=False)
     version_id = Column(Uuid, unique=False, nullable=True)
+    family_version = Column(String(32), unique=False, nullable=False, server_default='1.0.0', default='1.0.0')
     revit_version = Column(String(32), unique=False, nullable=False, server_default='2022', default='2022')
     size = Column(Integer, unique=False, nullable=False)
     category_id = Column(Uuid, ForeignKey('categories.id'), nullable=True)

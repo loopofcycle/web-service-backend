@@ -135,6 +135,7 @@ async def sync_families_from_storage(session: AsyncSession) -> dict:
             status=item['status'],
             size=item['size'],
             revit_version='2022',
+            family_version='1.0.0',
         ))
 
     for item in plan['updates']:
