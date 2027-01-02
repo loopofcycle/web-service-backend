@@ -24,6 +24,7 @@ from service.family_paths import (
     rename_existing_files,
     rfa_relative_with_title,
 )
+from service.family_write import family_saved_by_later_revit, write_mode_uses_batch
 from service.revit_job import split_family_batches
 
 router = APIRouter(prefix=f"{settings.API_V1_STR}/families", tags=["families"])
@@ -473,12 +474,26 @@ async def process_group_of_files(
     if not id_list:
         return Response(message='0 tasks transmited to worker', data={'result_id': None}).as_dict()
 
+    queued_ids = []
+    skipped_later_version = []
     for family_id in id_list:
         file_query = await session.execute(select(FamilyFile).where(FamilyFile.id == family_id))
         family_file = file_query.scalars().first()
         if not family_file:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                                 detail=f"family id={family_id} not found")
+        if 'write' in (mode or ''):
+            family_path = resolve_under_storage(family_file.path)
+            if family_path.is_file() and family_saved_by_later_revit(str(family_path)):
+                skipped_later_version.append(str(family_file.id))
+                continue
+        queued_ids.append(str(family_file.id))
+
+    if not queued_ids:
+        return Response(
+            message='0 tasks transmited to worker',
+            data={'result_id': None, 'skipped_later_version': skipped_later_version},
+        ).as_dict()
 
     broker_url = apply_redis_password(
         os.getenv("CELERY_BROKER_URL")
@@ -487,21 +502,24 @@ async def process_group_of_files(
     )
     celery_app = Celery(settings.CELERY_WORKER_NAME, broker=broker_url)
 
-    if mode == 'read':
+    if write_mode_uses_batch(mode):
         job_signatures = [
             celery_app.signature("process_family_batch", args=[batch, mode])
-            for batch in split_family_batches(id_list)
+            for batch in split_family_batches(queued_ids)
         ]
     else:
         job_signatures = [
             celery_app.signature("process_family", args=[family_id, mode])
-            for family_id in id_list
+            for family_id in queued_ids
         ]
     
     job_group = group(job_signatures)
     result = job_group.apply_async()
     
-    return Response(message=f'{len(id_list)} tasks transmited to worker', data={'result_id': result.id}).as_dict()
+    return Response(
+        message=f'{len(queued_ids)} tasks transmited to worker',
+        data={'result_id': result.id, 'skipped_later_version': skipped_later_version},
+    ).as_dict()
 
 
 @router.post("/create_types", summary="revit plugin bound", description="for service", response_model=Response)

@@ -12,6 +12,11 @@ from app.core.config import settings
 from app.api.schemas import FamilyFileStatus, ViewerFileStatus
 
 from service.base import ProcessStatus
+from service.family_write import (
+    build_write_types_dict,
+    family_saved_by_later_revit,
+    write_parameter_definitions,
+)
 from service.revit_job import (
     ADSK_READ_PARAMS,
     build_family_parameters_job,
@@ -181,11 +186,21 @@ def _host_family_path(relative_path: str) -> str:
     return os.path.join(settings.SERVER_STORAGE_PATH, relative_path.replace('/', os.sep))
 
 
-def _write_family_parameters_xml(file_path: str, types_dict: dict) -> None:
+def _write_family_parameters_xml(file_path: str, family_data: dict, mode: str) -> None:
+    if "write" in (mode or ""):
+        family_id = str(family_data.get("id") or "")
+        family_version = str(family_data.get("family_version") or "1.0.0")
+        XMLgenerator.generate_from_dict(
+            file_path=file_path,
+            params_data=write_parameter_definitions(family_id, family_version),
+            types_dict=build_write_types_dict(family_data),
+            fop_path=settings.SP_FILE_PATH,
+        )
+        return
     XMLgenerator.generate_from_dict(
         file_path=file_path,
         params_data=ADSK_READ_PARAMS,
-        types_dict=types_dict or {},
+        types_dict=family_data.get("types_data") or {},
         fop_path=settings.SP_FILE_PATH,
     )
 
@@ -220,7 +235,7 @@ def run_task(family_id, mode):
         target_id=family_id,
         task_name='process_family',
     )
-    if mode == 'read':
+    if mode == 'read' or 'write' in (mode or ''):
         return run_family_batch([str(family_id)], mode)
     if not _acquire_job_lock('process_family', family_id):
         log_activity(
@@ -339,8 +354,23 @@ def _prepare_family_work_item(family_id: str, project_root: str, mode: str) -> d
         _update_family_status(family_id, FamilyFileStatus.FAILED.value)
         return {'skip': True, 'failed': True, 'family_id': family_id, 'title': title}
 
+    if 'write' in (mode or '') and family_saved_by_later_revit(file_path):
+        log_activity(
+            f'{title}: saved by a later Revit version, skipped',
+            event='skipped',
+            target_id=family_id,
+            task_name='process_family',
+            details={'path': relative_path},
+        )
+        return {
+            'skip': True,
+            'later_version': True,
+            'family_id': family_id,
+            'title': title,
+        }
+
     xml_path = os.path.join(project_root, f'params_{family_id}.xml')
-    _write_family_parameters_xml(xml_path, family_data.get('types_data') or {})
+    _write_family_parameters_xml(xml_path, family_data, mode)
     return {
         'skip': False,
         'family_id': family_id,
